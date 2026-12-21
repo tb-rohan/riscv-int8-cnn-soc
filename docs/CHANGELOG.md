@@ -5,6 +5,47 @@
 
 ---
 
+## Goal Stamp Ledger (`feature/scalable-int8-soc`)
+
+### GS-00 — Repository Cloned, Complete Audit & Original Baseline Established
+- **Date:** 2026-12-21
+- **Baseline Reference (`main`):** `e7041b229c8d63507ecfa7eb223401cfe78811b1`
+- **Working Copy / Branch:** `INT8 CNN/` on branch `feature/scalable-int8-soc` (remote untouched, local-only)
+- **Files Modified:** `docs/CHANGELOG.md` (this Goal Stamp record only; RTL, tests, and scripts unmodified for baseline)
+- **Toolchain & Environment Audited:**
+  - Icarus Verilog `12.0` (`iverilog` / `vvp`), Verilator `5.050`, Yosys `0.66`
+  - AMD Vivado `v2026.1 (64-bit, SW Build 6511674)` at `Z:\2026.1\Vivado\bin\vivado.bat`
+  - Python `3.13.11` (`torch 2.14.1+cpu`, `torchvision 0.29.1+cpu`, `numpy 2.4.4`, `scikit-learn 1.9.0`, `scipy 1.18.1`, `matplotlib 3.10.9`, `pytest 9.1.1`)
+  - Host: 12 logical CPU cores, 7.3 GB RAM; no physical FPGA board connected; no `riscv32-unknown-elf-gcc` (uses `software/assembler/riscv_assembler.py`)
+- **Actual Baseline Verification Results (Unmodified `main`):**
+  - `python run_all.py`: **78 / 80 PASS, 2 FAIL** (182.77 s)
+    - CPU suite: **67 / 67 PASS** (16 directed, 37/37 RV32I ISA in 249 cycles, 50/50 random seed 42)
+    - Standalone CNN suite: **8 / 8 PASS** (`tb_pe`, `tb_pe_array`, `tb_post_proc`, `tb_mem_ctrl_random`, `tb_mem_ctrl_zero_scan`, `tb_ctrl_unit`, `tb_top`, `tb_full_cnn`)
+    - SoC suite: `tb_accel_adapter` **PASS**, `tb_soc_dma` **PASS** (982 cycles, mock `m_accel_stall=0`), `CMD=2` 3-layer **PASS** (1,073 cycles); `CMD=1` MNIST #0 & #1 **FAIL (timeout @ 500,000 cycles)** because `tb_riscv_cnn_soc.sv:105-107` defaults to nonexistent `../INT8/vectors/smoke/...`
+  - `tb_riscv_cnn_soc.sv` with explicit `+WEIGHTS_HEX=vectors/smoke/weights.hex +BIASES_HEX=vectors/smoke/biases.hex +INSTR_HEX=vectors/smoke/instructions.hex`:
+    - MNIST Sample #0 (`label=7`): **PASS**, pred=7, score=47, 10/10 logits exact, **80,874 total cycles** (**53,836** accel compute cycles, **27,038** CPU overhead cycles)
+    - MNIST Sample #1 (`label=2`): **PASS**, pred=2, score=34, 10/10 logits exact, **80,874 total cycles** (**53,836** accel compute cycles, **27,038** CPU overhead cycles)
+  - `scripts/run_all_regressions.py`: **FAIL on startup** (`ROOT_DIR = Path(__file__).resolve().parent` resolves to `scripts/` instead of repo root)
+  - `scripts/run_mnist_benchmark.py`: **FAIL / stalled** (does not pass `+WEIGHTS_HEX`/`+BIASES_HEX`/`+INSTR_HEX`; hardcodes `"100.0%"` in summary)
+  - `tb_directed_arith.sv`: **PASS** (not included in `run_all.py`)
+  - `tb_repeated_inference.sv`: **PASS** (resets between runs; does not test back-to-back without reset; not included in `run_all.py`)
+  - Vector consistency: all 10 `vectors/mnist_rtl_subset/*` folders have identical SHA-256 hashes for `weights.hex`, `biases.hex`, and `instructions.hex` matching `vectors/smoke/`.
+- **Key Audit Findings & Gaps vs. Docs:**
+  1. No Python training script, quantization pipeline, golden reference model, or Vivado `.tcl` scripts exist in the repository (`fpga/reports/` contains only 2 `.pb` files, no `.rpt` files).
+  2. `software/asm/soc_cnn_inference.s` does **not** use `soc_dma`; it still runs a CPU MMIO loop (`784` words = `3,136` bytes).
+  3. `soc_dma.sv:127` silently remaps `WR_SEL=2'b00` (weights) to `2'b01` (feature buffer) when `START=1`, preventing weight DMA; `REGISTER_MAP.md` disagrees with RTL (`[3]` is `IRQ_EN`, `[5:4]` is `WR_SEL`).
+  4. `mem_ctrl.sv` does **not** achieve true DMA-compute overlap: line 245 uses `else if (dma_wr_en && dma_wr_sel == 2'd1)` (drops DMA writes on `out_wr_en` collision) and writes to `input_select ? fb : fa` (the active input bank being read during compute).
+  5. `mem_ctrl.sv` hardcodes `N=4` assumptions (`load_count[1:0]`, `drain_count >= 13`, `{tile_count, 4'b0}`, 32-bit `weights[0:4095]`, 128-bit `biases[0:255]`, `CHECK_ZERO` matching `in_c==N && out_c==8`); `ctrl_unit.sv` requires `in_c % N == 0 && out_c % N == 0`; `accel_top.sv` and `accel_adapter.sv` hardcode capability ID `0x01040408`.
+  6. `accel_adapter.sv:82` hardcodes `ADAPTER_STATUS[1]` (`busy`) to `1'b0`.
+  7. `mem_ctrl.sv` still uses `(* nomem2reg *)` on `weights` with async reset on `weight_read_q` (the referenced `soc_mem_ctrl.sv` / `soc_accel_top.sv` in `docs/MEMORY_ARCHITECTURE_AUDIT.md` do not exist in the repo).
+  8. `run_all.py` prints hardcoded `"Predicted=7 Score=47 Logits=10/10 EXACT"` even when those tests fail.
+  9. `README.md` contains conflicting DMA cycle claims (`~400` / `~67x` vs `982` / `~17x`) and test counts (`79` vs `80`); baseline FP32 (~98.2%) and INT8 (~97.6%) accuracy claims cannot yet be independently reproduced until Task 1 training & Task 2 golden model are built.
+  10. `tb_riscv_cnn_soc.sv` backdoor-loads weights, biases, and instructions directly into `dut.u_accel.*`.
+- **Known Blockers:** No physical Nexys A7-100T FPGA board is attached (physical board validation will remain pending). Baseline commit `e7041b2` has `regression_results.json` unchanged after `git checkout -- regression_results.json`.
+- **Local Commit Hash:** Recorded as the commit containing this GS-00 entry (`git log -1`).
+
+---
+
 ## [Release 4.0.0] - Integrated SoC Full Audit, Watchdog Observability, 10-Class Golden Verification & Multi-Tier Signoff
 
 ### Summary
