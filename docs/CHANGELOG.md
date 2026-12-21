@@ -81,7 +81,24 @@
   - `tb_scalable_cnn` (`N=8`, `CAP_ID=0x01080808`, upgraded samples #0 & #1): **PASS**, 5/5 layers bit-exact, **28,481 cycles** (`L0=18,433`, `L1=1,184`, `L2=5,399`, `L3=302`, `L4=3,144`) — **1.89× end-to-end speedup** (`L2=2.96×`, `L1=1.99×`, `L3=1.97×`, `L4=1.87×`, `L0=1.57×`; bounded by `CHECK_ZERO` 784 cyc, `LOAD_W`, and `DRAIN_WAIT` 13→21 cyc).
   - Legacy `N=4` regression: `tb_mem_ctrl_random` **PASS**, `tb_mem_ctrl_zero_scan` **PASS**, `tb_full_cnn` **PASS** (53,836 cycles — zero regression).
   - Verilator `5.050` lint (`-Wall`) for `N=4` and `N=8`: zero syntax/latch/logic errors (style warnings `GENUNNAMED`/`WIDTHEXPAND`/`WIDTHTRUNC` from legacy RTL noted).
-- **Local Commit Hash:** Recorded as the commit containing this GS-02 entry (`git log -1`).
+- **Local Commit Hash:** `ee232c5`
+
+### GS-03 — True 3-Bank Ring DMA-Computation Overlap & `soc_dma` / `ctrl_unit` Bug Fixes Completed
+- **Date:** 2026-12-21
+- **Audit Finding on Original Design:** Original `feature_a`/`feature_b` only ping-ponged between layers of a single inference. `mem_ctrl.sv` dropped `dma_wr_en` whenever `out_wr_en` was high (`else if`) and wrote into the active input bank (`input_select ? fb : fa`), making true concurrent DMA-compute overlap impossible. `soc_dma.sv:127` silently remapped `WR_SEL=2'b00` (weights) to `2'b01`, and `ctrl_unit.sv:109` dropped the first back-to-back `start` pulse (`DONE -> IDLE` instead of `DONE -> FETCH`).
+- **Files Created / Modified:**
+  - `rtl/accelerator/mem_ctrl.sv` (added `feature_c` and 3-bank permutation ring `{rd_bank, wr_bank, dma_bank}` guaranteeing mutual exclusion between compute read, compute write, and concurrent staging DMA write; supports `N=4` full 32-bit writes and `N=8` low/high 32-bit half-word byte-enable writes; keeps `input_select` compatibility)
+  - `rtl/accelerator/accel_top.sv` (wired dedicated `dma_stream_*` port, added `ACCEL_CTRL[2]` `USE_STAGED` atomic bank swap, exposed `ACCEL_STATUS[3]` `STAGE_READY`)
+  - `rtl/accelerator/ctrl_unit.sv` (fixed `DONE`/`ERR` transitions to launch `FETCH` immediately on `start` pulse instead of requiring a dummy second `START`)
+  - `rtl/peripherals/soc_dma.sv` (fixed `WR_SEL=2'b00` weight DMA bug, added `CTRL[6]` `STAGE_EN` 1-word/cycle direct staging stream mode with `stage_ready` backpressure, `CTRL[7]` W1C `ERR` flag for zero-length/unaligned transfers, `CTRL[8]` `STAGE_RDY` mirror, and `dma_stall_out` / `dma_stream_active` outputs)
+  - `rtl/soc/riscv_cnn_soc_top.sv` (only muxes `accel_adapter` to DMA in legacy byte-unpacking mode so CPU retains full AXI4-Lite access during overlapped streaming DMA)
+  - `tb/integration/tb_dma_overlap.sv` (5-test overlap, backpressure, `WR_SEL=2'b00`, error flag, and sequential-vs-overlapped benchmark for both `N=4` and `N=8`)
+  - Updated port tie-offs in `tb_soc_dma.sv`, `tb_accel_adapter.sv`, `tb_mem_ctrl_random.sv`, `tb_mem_ctrl_zero_scan.sv`, `tb_full_cnn.sv`, `tb_top.sv`, `tb_repeated_inference.sv`, `tb_scalable_cnn.sv`
+- **Measured Results:**
+  - `tb_dma_overlap` (`N=4`): **ALL 5 TESTS PASS** — `WR_SEL=2'b00` & `ERR` pass; legacy byte-DMA w/ real `accel_adapter` stalls = **13,333 cyc** (784 words); fast direct staging DMA = **785 cyc/img** (17.0× faster); 3-image sequential = **164,294 cyc** (`overlap=0`); 3-image overlapped = **162,694 cyc** (**`overlap=1,570` cyc = 100.0% of steady-state DMA hidden**, `dma_wait=0`, saved **1,600 cyc**, compute util **99.27%**); stage-full backpressure & zero-overwrite **PASS**.
+  - `tb_dma_overlap` (`N=8`): **ALL 5 TESTS PASS** — legacy byte-DMA w/ real adapter stalls = **26,661 cyc** (1,568 words); fast staging DMA = **1,569 cyc/img** (17.0× faster); 3-image sequential = **90,581 cyc** (`overlap=0`); 3-image overlapped = **87,413 cyc** (**`overlap=3,138` cyc = 100.0% of steady-state DMA hidden**, `dma_wait=0`, saved **3,168 cyc**, compute util **97.74%**); stage-full backpressure & zero-overwrite **PASS**.
+  - Legacy regressions: `tb_soc_dma` **PASS** (982 cyc mock), `tb_accel_adapter` **PASS**, `tb_ctrl_unit` **PASS**, `tb_top` **PASS**.
+- **Local Commit Hash:** Recorded as the commit containing this GS-03 entry (`git log -1`).
 
 ---
 

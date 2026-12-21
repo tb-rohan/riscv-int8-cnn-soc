@@ -173,29 +173,43 @@ module riscv_cnn_soc_top #(
   logic [7:0]  dma_m_accel_addr;
   logic [31:0] dma_m_accel_wdata;
   logic [3:0]  dma_m_accel_wstrb;
+  logic        dma_stream_valid;
+  logic [13:0] dma_stream_addr;
+  logic [31:0] dma_stream_wdata;
+  logic        dma_stream_last;
+  logic        dma_stage_ready;
+  logic        dma_stream_active;
+  logic        dma_stall_out;
   logic        dma_busy;
   logic        dma_irq;
 
   soc_dma u_dma (
-    .clk          (clk),
-    .rst_n        (rst_n),
-    .s_req        (dma_req),
-    .s_we         (dma_we),
-    .s_addr       (dma_addr[7:0]),
-    .s_wdata      (dma_wdata),
-    .s_rdata      (dma_rdata),
-    .s_stall      (dma_stall),
-    .m_mem_req    (dma_m_mem_req),
-    .m_mem_addr   (dma_m_mem_addr),
-    .m_mem_rdata  (bus_dmem_rdata),
-    .m_accel_req  (dma_m_accel_req),
-    .m_accel_we   (dma_m_accel_we),
-    .m_accel_addr (dma_m_accel_addr),
-    .m_accel_wdata(dma_m_accel_wdata),
-    .m_accel_wstrb(dma_m_accel_wstrb),
-    .m_accel_stall(accel_stall),
-    .dma_irq      (dma_irq),
-    .dma_busy     (dma_busy)
+    .clk              (clk),
+    .rst_n            (rst_n),
+    .s_req            (dma_req),
+    .s_we             (dma_we),
+    .s_addr           (dma_addr[7:0]),
+    .s_wdata          (dma_wdata),
+    .s_rdata          (dma_rdata),
+    .s_stall          (dma_stall),
+    .m_mem_req        (dma_m_mem_req),
+    .m_mem_addr       (dma_m_mem_addr),
+    .m_mem_rdata      (bus_dmem_rdata),
+    .m_accel_req      (dma_m_accel_req),
+    .m_accel_we       (dma_m_accel_we),
+    .m_accel_addr     (dma_m_accel_addr),
+    .m_accel_wdata    (dma_m_accel_wdata),
+    .m_accel_wstrb    (dma_m_accel_wstrb),
+    .m_accel_stall    (accel_stall),
+    .m_stream_valid   (dma_stream_valid),
+    .m_stream_addr    (dma_stream_addr),
+    .m_stream_wdata   (dma_stream_wdata),
+    .m_stream_last    (dma_stream_last),
+    .stage_ready      (dma_stage_ready),
+    .dma_stream_active(dma_stream_active),
+    .dma_stall_out    (dma_stall_out),
+    .dma_irq          (dma_irq),
+    .dma_busy         (dma_busy)
   );
 
   // Multiplexed DMEM Interface (CPU vs DMA)
@@ -308,7 +322,9 @@ module riscv_cnn_soc_top #(
   logic [3:0]  adapter_wstrb;
 
   always_comb begin
-    if (dma_busy) begin
+    // Only hijack AXI4-Lite adapter in legacy byte-unpacking mode;
+    // in overlapped staging mode, CPU retains full AXI4-Lite access!
+    if (dma_busy && !dma_stream_active) begin
       adapter_req   = dma_m_accel_req;
       adapter_we    = dma_m_accel_we;
       adapter_addr  = {24'h8000_10, dma_m_accel_addr};
@@ -376,9 +392,14 @@ module riscv_cnn_soc_top #(
     .s_axil_arready(axil_arready),
     .s_axil_rdata (axil_rdata),
     .s_axil_rresp (axil_rresp),
-    .s_axil_rvalid(axil_rvalid),
-    .s_axil_rready(axil_rready),
-    .irq          (accel_irq)
+    .s_axil_rvalid   (axil_rvalid),
+    .s_axil_rready   (axil_rready),
+    .dma_stream_valid(dma_stream_valid),
+    .dma_stream_addr (dma_stream_addr),
+    .dma_stream_wdata(dma_stream_wdata),
+    .dma_stream_last (dma_stream_last),
+    .dma_stage_ready (dma_stage_ready),
+    .irq             (accel_irq)
   );
 
 endmodule

@@ -7,6 +7,13 @@ module mem_ctrl import cnn_pkg::*; (
   input logic [1:0] dma_wr_sel,
   input logic [ADDR_W-1:0] dma_wr_addr,
   input logic [DATA_W-1:0] dma_wr_data,
+  // Dedicated concurrent 32-bit staging write port targeting 3rd bank (dma_bank)
+  input logic stage_wr_en,
+  input logic [ADDR_W-1:0] stage_wr_addr,
+  input logic [31:0] stage_wr_data,
+  input logic stage_wr_last,
+  input logic stage_swap,
+  output logic stage_ready,
   input logic res_rd_en,
   input logic [ADDR_W-1:0] res_rd_addr,
   output logic [DATA_W-1:0] res_rd_data,
@@ -48,8 +55,17 @@ module mem_ctrl import cnn_pkg::*; (
   (* ram_style = "block" *) logic [ACT_W-1:0] weights [0:MEM_WORDS-1];
   (* ram_style = "block" *) logic [ACT_W-1:0] feature_a [0:MEM_WORDS-1];
   (* ram_style = "block" *) logic [ACT_W-1:0] feature_b [0:MEM_WORDS-1];
+  (* ram_style = "block" *) logic [ACT_W-1:0] feature_c [0:MEM_WORDS-1];
   (* nomem2reg *) logic [BIAS_W-1:0] biases [0:BIAS_DEPTH-1];
+  // 3-bank permutation ring: {rd_bank, wr_bank, dma_bank} is always a permutation of {0,1,2}.
+  // Compute reads rd_bank and writes wr_bank; concurrent DMA streams into dma_bank.
+  logic [1:0] rd_bank;
+  logic [1:0] wr_bank;
+  logic [1:0] dma_bank;
+  logic       stage_ready_q;
   logic input_select;
+  assign input_select = (rd_bank == 2'd1);
+  assign stage_ready  = stage_ready_q;
   logic [ACT_W-1:0] weight_read_q;
   logic [BIAS_W-1:0] bias_read_q;
   logic [WORD_BYTES-1:0]  w_we;
@@ -61,9 +77,16 @@ module mem_ctrl import cnn_pkg::*; (
   logic [WORD_BYTES-1:0]  fb_we;
   logic [WORD_ADDR_W-1:0] fb_waddr;
   logic [ACT_W-1:0]       fb_wdata;
+  logic [WORD_BYTES-1:0]  fc_we;
+  logic [WORD_ADDR_W-1:0] fc_waddr;
+  logic [ACT_W-1:0]       fc_wdata;
+  logic [WORD_BYTES-1:0]  stage_lane_we;
+  logic [WORD_ADDR_W-1:0] stage_waddr;
+  logic [ACT_W-1:0]       stage_wdata_rep;
   logic [WORD_ADDR_W-1:0] ram_read_addr;
   logic [ACT_W-1:0]       fa_rdata;
   logic [ACT_W-1:0]       fb_rdata;
+  logic [ACT_W-1:0]       fc_rdata;
   logic [ACT_W-1:0]       feature_rdata;
   logic         stream_pipe_inside;
   logic         stream_pipe_valid;
@@ -244,33 +267,81 @@ module mem_ctrl import cnn_pkg::*; (
     if (dma_wr_en && dma_wr_sel == 2'd0)
       w_we = {{(WORD_BYTES-1){1'b0}}, 1'b1} << dma_wr_addr[BYTE_OFF_W-1:0];
 
-    fa_we = '0;
-    fa_waddr = '0;
-    fa_wdata = '0;
-    fb_we = '0;
-    fb_waddr = '0;
-    fb_wdata = '0;
+    // 32-bit staging write formatting (supports N=4: full word, N=8: low/high half)
+    stage_waddr = stage_wr_addr[ADDR_W-1:BYTE_OFF_W];
+    if (N == 8) begin
+      stage_wdata_rep = {2{stage_wr_data}};
+      stage_lane_we   = stage_wr_addr[2] ? 8'hF0 : 8'h0F;
+    end else begin
+      stage_wdata_rep = stage_wr_data[ACT_W-1:0];
+      stage_lane_we   = {WORD_BYTES{1'b1}};
+    end
 
+    fa_we = '0; fa_waddr = '0; fa_wdata = '0;
+    fb_we = '0; fb_waddr = '0; fb_wdata = '0;
+    fc_we = '0; fc_waddr = '0; fc_wdata = '0;
+
+    // 1. Compute output writes strictly to wr_bank
     if (out_wr_en) begin
-      if (input_select) begin
-        fa_we = {WORD_BYTES{1'b1}};
-        fa_waddr = (cfg.op == OP_POOL) ? pool_write_addr : output_write_addr;
-        fa_wdata = out_wr_data;
-      end else begin
-        fb_we = {WORD_BYTES{1'b1}};
-        fb_waddr = (cfg.op == OP_POOL) ? pool_write_addr : output_write_addr;
-        fb_wdata = out_wr_data;
-      end
-    end else if (dma_wr_en && dma_wr_sel == 2'd1) begin
-      if (input_select) begin
-        fb_we = {{(WORD_BYTES-1){1'b0}}, 1'b1} << dma_wr_addr[BYTE_OFF_W-1:0];
-        fb_waddr = dma_wr_addr[ADDR_W-1:BYTE_OFF_W];
-        fb_wdata = {WORD_BYTES{dma_wr_data}};
-      end else begin
-        fa_we = {{(WORD_BYTES-1){1'b0}}, 1'b1} << dma_wr_addr[BYTE_OFF_W-1:0];
-        fa_waddr = dma_wr_addr[ADDR_W-1:BYTE_OFF_W];
-        fa_wdata = {WORD_BYTES{dma_wr_data}};
-      end
+      case (wr_bank)
+        2'd0: begin
+          fa_we    = {WORD_BYTES{1'b1}};
+          fa_waddr = (cfg.op == OP_POOL) ? pool_write_addr : output_write_addr;
+          fa_wdata = out_wr_data;
+        end
+        2'd1: begin
+          fb_we    = {WORD_BYTES{1'b1}};
+          fb_waddr = (cfg.op == OP_POOL) ? pool_write_addr : output_write_addr;
+          fb_wdata = out_wr_data;
+        end
+        default: begin
+          fc_we    = {WORD_BYTES{1'b1}};
+          fc_waddr = (cfg.op == OP_POOL) ? pool_write_addr : output_write_addr;
+          fc_wdata = out_wr_data;
+        end
+      endcase
+    end
+
+    // 2. Concurrent staging DMA writes strictly to dma_bank (disjoint from rd_bank & wr_bank!)
+    if (stage_wr_en && !stage_ready_q) begin
+      case (dma_bank)
+        2'd0: begin
+          fa_we    = stage_lane_we;
+          fa_waddr = stage_waddr;
+          fa_wdata = stage_wdata_rep;
+        end
+        2'd1: begin
+          fb_we    = stage_lane_we;
+          fb_waddr = stage_waddr;
+          fb_wdata = stage_wdata_rep;
+        end
+        default: begin
+          fc_we    = stage_lane_we;
+          fc_waddr = stage_waddr;
+          fc_wdata = stage_wdata_rep;
+        end
+      endcase
+    end
+
+    // 3. Legacy AXI4-Lite byte write targets rd_bank (when idle / non-overlapping mode)
+    if (dma_wr_en && dma_wr_sel == 2'd1 && !(out_wr_en && wr_bank == rd_bank)) begin
+      case (rd_bank)
+        2'd0: begin
+          fa_we    = {{(WORD_BYTES-1){1'b0}}, 1'b1} << dma_wr_addr[BYTE_OFF_W-1:0];
+          fa_waddr = dma_wr_addr[ADDR_W-1:BYTE_OFF_W];
+          fa_wdata = {WORD_BYTES{dma_wr_data}};
+        end
+        2'd1: begin
+          fb_we    = {{(WORD_BYTES-1){1'b0}}, 1'b1} << dma_wr_addr[BYTE_OFF_W-1:0];
+          fb_waddr = dma_wr_addr[ADDR_W-1:BYTE_OFF_W];
+          fb_wdata = {WORD_BYTES{dma_wr_data}};
+        end
+        default: begin
+          fc_we    = {{(WORD_BYTES-1){1'b0}}, 1'b1} << dma_wr_addr[BYTE_OFF_W-1:0];
+          fc_waddr = dma_wr_addr[ADDR_W-1:BYTE_OFF_W];
+          fc_wdata = {WORD_BYTES{dma_wr_data}};
+        end
+      endcase
     end
   end
 
@@ -309,6 +380,8 @@ module mem_ctrl import cnn_pkg::*; (
         feature_a[fa_waddr][b*8 +: 8] <= fa_wdata[b*8 +: 8];
       if (fb_we[b])
         feature_b[fb_waddr][b*8 +: 8] <= fb_wdata[b*8 +: 8];
+      if (fc_we[b])
+        feature_c[fc_waddr][b*8 +: 8] <= fc_wdata[b*8 +: 8];
     end
     if (dma_wr_en && dma_wr_sel == 2'd2 && dma_wr_addr < BIAS_MEM_BYTES)
       biases[dma_wr_addr[11:BIAS_BYTE_W]][dma_wr_addr[BIAS_BYTE_W-1:0]*8 +: 8] <= dma_wr_data;
@@ -316,14 +389,19 @@ module mem_ctrl import cnn_pkg::*; (
     weight_read_q <= weights[weight_read_addr];
     fa_rdata <= feature_a[ram_read_addr];
     fb_rdata <= feature_b[ram_read_addr];
+    fc_rdata <= feature_c[ram_read_addr];
   end
 
-  assign feature_rdata = input_select ? fb_rdata : fa_rdata;
+  assign feature_rdata = (rd_bank == 2'd0) ? fa_rdata :
+                         (rd_bank == 2'd1) ? fb_rdata : fc_rdata;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state <= IDLE;
-      input_select <= 1'b0;
+      rd_bank <= 2'd0;
+      wr_bank <= 2'd1;
+      dma_bank <= 2'd2;
+      stage_ready_q <= 1'b0;
       gen_done <= 1'b0;
       w_load_en <= 1'b0;
       w_load_row <= '0;
@@ -407,8 +485,16 @@ module mem_ctrl import cnn_pkg::*; (
     end else begin
       gen_done <= 1'b0;
       w_load_en <= 1'b0;
-      if (swap_buf)
-        input_select <= ~input_select;
+      if (stage_wr_en && stage_wr_last && !stage_ready_q)
+        stage_ready_q <= 1'b1;
+      if (stage_swap && stage_ready_q) begin
+        rd_bank <= dma_bank;
+        dma_bank <= rd_bank;
+        stage_ready_q <= 1'b0;
+      end else if (swap_buf) begin
+        rd_bank <= wr_bank;
+        wr_bank <= rd_bank;
+      end
       if (out_wr_en) begin
         if (cfg.op != OP_POOL)
           write_count <= write_count + 1'b1;
