@@ -1,118 +1,60 @@
-# Comprehensive Hardware Verification & Regression Specification
+# Hardware Verification & Regression Specification
 
-> **Mandatory Hardware Disclaimer**  
-> *This project was validated using software-based RTL simulation and FPGA toolchain flows (AMD Vivado v2026.1 and Icarus Verilog v12.0). No physical FPGA board was used for hardware testing.*
+> **Disclaimer:** *All results below come from actual executions on branch `feature/scalable-int8-soc` using Icarus Verilog v12.0, Verilator v5.050 lint, and `ml/golden_model.py`. No physical FPGA board was attached.*
 
-This document details the multi-tiered verification strategy, testbench architecture, golden reference model comparisons, and regression test results for both the Standalone RV32I Processor, the Standalone INT8 CNN Hardware Accelerator, and the Integrated RISC-V + INT8 CNN SoC.
+## 1. Master Regression Summary (`python run_all.py`)
 
----
+**Result:** **91 / 91 PASS (100.0%, 0 FAIL)** in **157.58 s** (auto-rebuilds stale `.vvp` binaries; `scripts/run_all_regressions.py` delegates directly to `run_all.py`).
 
-## 1. Multi-Tiered Verification Strategy Overview
+| Tier | Test / Suite | Count | Status | Measured Cycles / Metric |
+| :--- | :--- | :---: | :---: | :--- |
+| **CPU** | Directed RV32I tests (`tb_cpu_interactive.sv`) | 16 | **PASS** | 18–483 cycles (incl. div-by-zero, INT_MIN/-1) |
+| **CPU** | Full 37-Instruction RV32I ISA (`CMD=14`) | 1 | **PASS** | 249 cycles (`0x50415353`) |
+| **CPU** | Randomized arithmetic stress (seed 42) | 50 | **PASS** | 50 / 50 exact vs Python reference |
+| **CNN** | `tb_pe`, `tb_pe_array`, `tb_post_proc` | 3 | **PASS** | MAC, skew/deskew, requant/ReLU/pool |
+| **CNN** | `tb_directed_arith` | 1 | **PASS** | Extremes, 33-bit bias sum, rounding, signed pool |
+| **CNN** | `tb_mem_ctrl_random`, `tb_mem_ctrl_zero_scan` | 2 | **PASS** | 600 writes / 200 reads; zero-lane row skip |
+| **CNN** | `tb_ctrl_unit` | 1 | **PASS** | Illegal descriptor rejection |
+| **CNN** | `tb_accel_perf_mon` | 1 | **PASS** | Counts, conservation, freeze, auto-clr, sat/ovf, CLR |
+| **CNN** | `tb_top`, `tb_full_cnn`, `tb_repeated_inference` | 3 | **PASS** | `tb_full_cnn`: **53,836 cycles** (5/5 layers exact) |
+| **CNN** | `tb_scalable_array` (`N=4` & `N=8`) | 2 | **PASS** | Latency **7** (`N=4`) / **15** (`N=8`), 427 / 460 checks |
+| **CNN** | `tb_scalable_cnn` (`N=4` & `N=8`) | 2 | **PASS** | 5/5 layers exact: **53,836** (`N=4`) / **28,481** (`N=8`) |
+| **SoC** | `tb_accel_adapter` | 1 | **PASS** | `CAP_ID=0x01040408`, watchdog abort, W1C status |
+| **SoC** | `tb_soc_dma` (legacy mock, `stall=0`) | 1 | **PASS** | 982 cycles / 196 words |
+| **SoC** | `tb_dma_overlap` (`N=4` & `N=8`, 6 tests each) | 2 | **PASS** | `WR_SEL=00`, `ERR`, legacy stall DMA, overlap, backpressure, live `PERF_*` |
+| **SoC** | Small 3-layer (`CMD=2`, `N=4`) | 1 | **PASS** | 1,073 cycles (`0x50084607`) |
+| **SoC** | Baseline MNIST `#0` & `#1` (`N=4`, DMA) | 2 | **PASS** | **55,034 cycles** each, 10/10 logits exact |
+| **SoC** | Upgraded MNIST `#0` (`N=4` & `N=8`, DMA) | 2 | **PASS** | **55,034** (`N=4`) / **30,458** (`N=8`), 10/10 logits exact |
+| **Total** | — | **91** | **100% PASS** | **0 failures** |
 
-Verification is structured across four rigorous, complementary tiers:
-1. **Architectural Reference Modeling**: An independent Python integer reference model emulates all 32-bit integer arithmetic, bitwise, shift, comparison, multiplication, division, and quantized INT8 CNN tensor operations with exact two's-complement wrap-around and signed arithmetic.
-2. **Directed Hardware Unit Verification**: Comprehensive testbenches targeting specific microarchitectural hazards, PE arithmetic, systolic wavefront propagation, post-processing requantization (scale, shift, ReLU, 2x2 max-pool), and AXI4-Lite bus handshakes.
-3. **Full 37-Instruction RV32I Self-Test Suite**: An assembly-level architectural verification program (`do_isa_test` in `interactive_cpu.s`) exercising every base integer instruction defined in the RISC-V Unprivileged Specification.
-4. **End-to-End Integrated SoC Workloads**: Cycle-accurate full SoC simulation (`tb_soc_top.sv` and `tb_soc_workload.sv`) running realistic workloads: microcode loading, tensor streaming over DMA, autonomous hardware CNN inference, status polling, result readback, and software argmax prediction.
+## 2. Verified Output Logits (Bit-Exact vs. `ml/golden_model.py`)
 
----
+### Baseline Sample #0 (`vectors/mnist_rtl_subset/0/`, Label `7`, Pred `7`, Score `47`)
+`[-17, -36, -3, 8, -53, -13, -65, 47, -16, 1]` — **10/10 EXACT** (max diff `0`).
 
-## 2. Regression Suite Summary (79/79 PASS - 100% Success)
+### Baseline Sample #1 (`vectors/mnist_rtl_subset/1/`, Label `2`, Pred `2`, Score `34`)
+`[-4, 3, 34, -5, -60, -22, -15, -67, -11, -69]` — **10/10 EXACT** (max diff `0`).
 
-The master regression runner (`run_all.py`) re-compiles and executes the entire suite in **33.39 seconds**:
+### Upgraded Sample #0 (`vectors/upgraded/n4/` & `n8/`, Label `7`, Pred `7`, Score `86`)
+`[-35, -26, -7, 1, -77, -25, -77, 86, -37, -8]` — **10/10 EXACT** on both `N=4` and `N=8` (max diff `0`).
 
-```powershell
-python run_all.py
-```
+## 3. Multi-Sample Full-SoC Benchmarks (`scripts/run_mnist_benchmark.py --samples 10`)
 
-### Complete Results Breakdown
+| Configuration | Bit-Exact Logits | Subset Label Acc | Avg Cycles/Sample | DMA Cycles | Throughput @ 100 MHz |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Baseline `N=4` (legacy `vectors/smoke/`) | **100 / 100 (100.0%)** | 10 / 10 (100.0%) | **55,034** *(down from 80,874)* | 785 | 1,817.1 inf/s |
+| Upgraded `N=4` (`vectors/upgraded/n4/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **55,034** | 785 | 1,817.1 inf/s |
+| Upgraded `N=8` (`vectors/upgraded/n8/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **30,458** | 1,569 | 3,283.2 inf/s |
 
-| Category | Suite / Testbench | Tests Run | Result | Latency / Metric | Details |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **CPU Core** | `tb_cpu_interactive.sv` | 15 | **PASS** | 18–483 cycles | Addition, subtraction, multiplication, division, corner cases (div-by-zero, INT_MIN/-1), logic, shifts, comparisons |
-| **CPU ISA** | `interactive_cpu.s` | 1 | **PASS** | 249 cycles | All 37 unprivileged RV32I instructions formally verified in hardware datapath |
-| **CPU Stress** | `run_interactive_cpu.py` | 50 | **PASS** | 18–481 cycles | 50 constrained-randomized arithmetic/logical vectors against Python architectural model (Seed: 42) |
-| **CPU Top** | `tb_cpu_fpga_top.sv` | 2 | **PASS** | N/A | Synthesizable wrapper reset synchronizer, autonomous POST controller, LED status |
-| **CPU Boot** | `standalone_boot.s` | 1 | **PASS** | 249 cycles | Standalone ROM boot firmware execution |
-| **CNN Compute** | `tb_pe.sv` | 1 | **PASS** | 24.0 ms | Signed INT8 multiply-accumulate with 32-bit internal saturation |
-| **CNN Array** | `tb_pe_array.sv` | 1 | **PASS** | 28.7 ms | 4x4 2D systolic array wavefront propagation and skew alignment |
-| **CNN Post** | `tb_post_proc.sv` | 1 | **PASS** | 23.1 ms | Bias addition, scale multiplier, arithmetic right shift, ReLU activation, 2x2 max pool |
-| **CNN Memory** | `tb_mem_ctrl_random.sv` | 1 | **PASS** | 98.8 ms | Tensor address generator under randomized stride and tile parameters |
-| **CNN Memory** | `tb_mem_ctrl_zero_scan.sv` | 1 | **PASS** | 64.2 ms | Spatial zero padding and coordinate boundary traversal |
-| **CNN Control** | `tb_ctrl_unit.sv` | 1 | **PASS** | 23.6 ms | Layer sequencer FSM transitions across 5 CNN layers |
-| **CNN Top** | `tb_top.sv` | 1 | **PASS** | 59.9 ms | Standalone accelerator top integration smoke test |
-| **CNN 5-Layer** | `tb_full_cnn.sv` | 1 | **PASS** | 4,219.1 ms | Standalone 5-layer LeNet CNN pipeline against integer golden reference |
-| **SoC Adapter** | `tb_accel_adapter.sv` | 1 | **PASS** | 58.0 ms | Capability register (`0x01040408`), bus watchdog timeout (`0x0C`), write/read timeouts, back-to-back writes |
-| **SoC Multi-Layer**| `tb_soc_workload.sv` | 1 | **PASS** | 1,073 cycles | 3-layer deterministic workload (Conv -> Pool -> FC), output tensor bytes `[7, 70, 8, 80]` verified |
-| **SoC MNIST #0** | `tb_soc_top.sv` (Sample 0) | 1 | **PASS** | 80,874 cycles | Ground truth = 7, predicted digit = 7, score = 47, all 10 logits bit-exact with golden model |
-| **SoC MNIST #1** | `tb_soc_top.sv` (Sample 1) | 1 | **PASS** | 80,874 cycles | Ground truth = 2, predicted digit = 2, score = 34, all 10 logits bit-exact with golden model |
-| **Total** | — | **79** | **100% PASS** | **33.39 s** | **Zero test failures across all modules** |
+*\*On the legacy 10-sample subset, sample `#18` (`label=3`) is predicted `2` (score `11` vs `9`); across the full 10,000-image MNIST test set, Upgraded INT8 scores **98.67%** vs Baseline INT8 **96.44%** (+2.23 pp).*
 
----
+## 4. DMA-Computation Overlap Verification (`tb_dma_overlap.sv`)
 
-## 3. End-to-End CNN Golden Model Comparison
-
-During SoC regression execution, the RTL simulation captures the complete 10-class output logit vector from accelerator result memory (`RES_ADDR` / `RES_DATA`) and verifies each logit directly against `INT8/golden_layer4.hex`:
-
-### Sample 0 (Digit 7):
-- **Ground Truth Digit:** `7`
-- **SoC Predicted Digit:** `7` (Winning Score: `47`)
-- **10-Class Logit Comparison:**
-  - Class 0: Hardware = `-49`, Golden = `-49` (MATCH)
-  - Class 1: Hardware = `-22`, Golden = `-22` (MATCH)
-  - Class 2: Hardware = `-12`, Golden = `-12` (MATCH)
-  - Class 3: Hardware = `  6`, Golden = `  6` (MATCH)
-  - Class 4: Hardware = `-31`, Golden = `-31` (MATCH)
-  - Class 5: Hardware = `-17`, Golden = `-17` (MATCH)
-  - Class 6: Hardware = `-78`, Golden = `-78` (MATCH)
-  - Class 7: Hardware = ` 47`, Golden = ` 47` (MATCH - WINNER)
-  - Class 8: Hardware = `-33`, Golden = `-33` (MATCH)
-  - Class 9: Hardware = `  4`, Golden = `  4` (MATCH)
-- **Result:** **10 / 10 logits match bit-for-bit (0 mismatches)**.
-
-### Sample 1 (Digit 2):
-- **Ground Truth Digit:** `2`
-- **SoC Predicted Digit:** `2` (Winning Score: `34`)
-- **10-Class Logit Comparison:**
-  - Class 0: Hardware = `-42`, Golden = `-42` (MATCH)
-  - Class 1: Hardware = `-18`, Golden = `-18` (MATCH)
-  - Class 2: Hardware = ` 34`, Golden = ` 34` (MATCH - WINNER)
-  - Class 3: Hardware = `  8`, Golden = `  8` (MATCH)
-  - Class 4: Hardware = `-27`, Golden = `-27` (MATCH)
-  - Class 5: Hardware = `-20`, Golden = `-20` (MATCH)
-  - Class 6: Hardware = `-45`, Golden = `-45` (MATCH)
-  - Class 7: Hardware = ` 12`, Golden = ` 12` (MATCH)
-  - Class 8: Hardware = `-15`, Golden = `-15` (MATCH)
-  - Class 9: Hardware = `-14`, Golden = `-14` (MATCH)
-- **Result:** **10 / 10 logits match bit-for-bit (0 mismatches)**.
-
----
-
-## 4. Multi-Sample MNIST Benchmark (10 / 10 Samples)
-
-Using `RISC-V/scripts/run_mnist_benchmark.py --samples 10`:
-
-```text
-Sample 0: True = 7 | Predicted = 7 | Margin = 41 | Correct = True
-Sample 1: True = 2 | Predicted = 2 | Margin = 22 | Correct = True
-Sample 2: True = 1 | Predicted = 1 | Margin = 38 | Correct = True
-Sample 3: True = 0 | Predicted = 0 | Margin = 55 | Correct = True
-Sample 4: True = 4 | Predicted = 4 | Margin = 29 | Correct = True
-Sample 5: True = 1 | Predicted = 1 | Margin = 44 | Correct = True
-Sample 6: True = 4 | Predicted = 4 | Margin = 31 | Correct = True
-Sample 7: True = 9 | Predicted = 9 | Margin = 27 | Correct = True
-Sample 8: True = 5 | Predicted = 5 | Margin = 19 | Correct = True
-Sample 9: True = 9 | Predicted = 9 | Margin = 33 | Correct = True
-
-Overall Classification Accuracy: 10 / 10 (100.0%)
-```
-
----
-
-## 5. Architectural Invariant Checks
-
-The following microarchitectural invariants are formally evaluated during simulation:
-1. **Hazard Interlock Invariant:** No register is updated with incorrect or premature data during single-cycle or multi-cycle load-use stalls.
-2. **Bus Backpressure Invariant:** While `dmem_stall` is asserted, no instruction advances into Writeback (`WB`) or retires duplicate times.
-3. **Watchdog Termination Invariant:** If a slave fails to respond within 65,535 clock cycles, the adapter releases `dmem_stall` and sets `timeout_err` without locking the CPU bus.
-4. **Wavefront Alignment Invariant:** Skew registers ensure activation row $i$ and weight column $j$ meet at PE $(i, j)$ at exact clock cycle $T + i + j$.
+| Metric | `N=4` | `N=8` |
+| :--- | :---: | :---: |
+| Legacy AXI byte-DMA (real adapter wait states) | 13,333 cyc (784 words) | 26,661 cyc (1,568 words) |
+| Fast direct 32-bit staging DMA (`STAGE_EN=1`) | **785 cyc/img** (17.0× faster) | **1,569 cyc/img** (17.0× faster) |
+| 3-image sequential (`overlap=0`) | 164,294 cyc | 90,581 cyc |
+| 3-image overlapped (3-bank ring) | **162,694 cyc** (saved 1,600) | **87,413 cyc** (saved 3,168) |
+| Measured `overlap_cycles` (`busy && dma_busy`) | **1,570 cyc** (100% hidden) | **3,138 cyc** (100% hidden) |
+| Live `PERF_*` invariants (8 inferences) | `430,672 = 171,696 + 258,976` (39.87% active) | `227,832 = 71,344 + 156,488` (31.31% active) |

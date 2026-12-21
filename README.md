@@ -1,276 +1,139 @@
-# RISC-V RV32I + INT8 CNN Accelerator SoC
+# Scalable RISC-V RV32I + INT8 CNN Accelerator SoC
 
-> **Mandatory Hardware Disclaimer**
-> *This project was developed and validated entirely using cycle-accurate RTL simulation (Icarus Verilog v12.0) and AMD Vivado 2026.1 FPGA synthesis and implementation targeting the Artix-7 `xc7a100tcsg324-1`. A complete physical top wrapper (`riscv_cnn_soc_fpga_top.sv`) and master XDC pinout constraint file (`fpga/constraints/riscv_cnn_soc_nexys_a7.xdc`) are fully provided for the Digilent Nexys A7-100T development board.*
+> **Engineering & Hardware Disclaimer**  
+> *All functional, accuracy, and cycle-count metrics below were directly executed in this repository using Icarus Verilog v12.0 cycle-accurate RTL simulation, PyTorch 2.14.1+cpu, and our bit-accurate Python golden model (`ml/golden_model.py`). FPGA resource, timing, and vectorless power metrics come directly from AMD Vivado v2026.1 post-route reports targeting Artix-7 `xc7a100tcsg324-1` (`fpga/reports/soc_n4_ooc/`, `fpga/reports/soc_n8_ooc/`). **No physical FPGA board was connected**; bitstream programming and physical board power/inference validation remain pending.*
 
-A complete, interview-grade System-on-Chip (SoC) integrating a 5-stage pipelined RV32I processor core with an autonomous streaming DMA engine and a dedicated 4×4 systolic-array INT8 convolutional neural network (CNN) inference accelerator via an AXI4-Lite memory-mapped interconnect.
-
----
-
-## 1. Project Motivation & Objectives
-
-Modern edge AI hardware systems demand tight hardware-software co-design: general-purpose control and pre/post-processing handled by an embedded RISC-V CPU, coupled with high-throughput spatial systolic arrays for dense tensor compute.
-
-The primary objective of this project is to develop a technically rigorous, reproducible, well-verified hardware engineering project demonstrating:
-- **Pipelined Computer Architecture:** 5-stage in-order RV32I datapath with forwarding networks, hazard stalls, and multi-cycle bus wait-state interlocks.
-- **Hardware Acceleration:** 2D weight-stationary (WS) $4 \times 4$ systolic array executing 16 INT8 multiply-accumulate (MAC) operations per cycle with integrated post-processing (bias addition, fixed-point requantization with convergent rounding, ReLU, and 2×2 max pooling).
-- **Autonomous Streaming DMA:** High-throughput block transfer engine (`soc_dma.sv`) streaming tensors in ~400 cycles (~67x faster than CPU loops), reducing end-to-end SoC inference latency by ~33%.
-- **Heterogeneous Interconnect:** Memory-mapped AXI4-Lite adapter with synchronous backpressure stall injection (`dmem_stall` + `flush_mem_wb`), hardware watchdog timer, and capability registers.
-- **Hardware-Software Co-Design:** End-to-end MNIST digit classification executing microcode loading, tensor DMA streaming, accelerator execution, and software argmax prediction.
-- **Transparent Engineering Realism:** Rigorous separation between measured simulation/synthesis results and design aspirations, with deep analysis of FPGA timing closure and BRAM inference.
+A reproducible, verified System-on-Chip integrating a 5-stage pipelined **RV32I** core, a **3-bank concurrent autonomous streaming DMA engine** (`soc_dma.sv`), a **parameterizable `4×4` / `8×8` weight-stationary INT8 systolic CNN accelerator** (`CNN_ARRAY_N = 4 | 8`), and a **saturating hardware performance monitoring unit** (`accel_perf_mon.sv`) over an AXI4-Lite memory-mapped interconnect.
 
 ---
 
-## 2. High-Level SoC Architecture
+## 1. Architecture Overview
 
-The SoC integrates the RV32I processor, independent instruction/data memories, bus interconnect, streaming DMA controller, peripheral mailboxes, AXI4-Lite accelerator adapter, and the 4×4 systolic array compute engine (`riscv_cnn_soc_top.sv`):
-
-```text
-+---------------------------------------------------------------------------------------------------+
-|                                         riscv_cnn_soc_top                                         |
-|                                                                                                   |
-|   +-----------------------+              +----------------------------------------------------+   |
-|   |      rv32i_core       |  Instruction |                    imem (16KB)                     |   |
-|   |                       | <----------  |            (0x0000_0000 - 0x0000_3FFF)             |   |
-|   |  - 5-Stage In-Order   |              +----------------------------------------------------+   |
-|   |  - Full Forwarding    |                                                                       |
-|   |  - Hazard Detection   |  Data Bus    +----------------------------------------------------+   |
-|   |  - Load/Store Unit    | <----------> |                  bus_interconnect                  |   |
-|   |  - Performance Monitor|              +----+---------------------+--------------------+----+   |
-|   +-----------------------+                   |                     |                    |        |
-|                                               |                     |                    |        |
-|                    +--------------------------+          +----------+---------+          |        |
-|                    |                                     |                    |          |        |
-|                    v                                     v                    v          v        |
-|         +---------------------+                +-------------------+    +--------------------+    |
-|         |     dmem (16KB)     | <============> |   soc_dma (DMA)   |    |  Core Peripherals  |    |
-|         |  (0x0000_4000 ..    |  Burst Read    |  (0x8000_0060 ..  |    |  (0x8000_0000 ..   |    |
-|         |   0x0000_7FFF)      |                |   0x8000_007F)    |    |   0x8000_005F)     |    |
-|         +---------------------+                +---------+---------+    | - Host Interface   |    |
-|                                                          |              | - 64-bit Timer/HPMU|    |
-|                                                          | Burst Write  | - UART Lite        |    |
-|                                                          |              +--------------------+    |
-|                                                          v                                        |
-|                                                +-------------------+                              |
-|                                                |   accel_adapter   | (MMIO -> AXI4-Lite)          |
-|                                                |  (0x8000_1000 ..  |                              |
-|                                                |   0x8000_10FF)    |                              |
-|                                                +---------+---------+                              |
-|                                                          | AXI4-Lite                              |
-|                                                          v                                        |
-|                                                +-------------------+                              |
-|                                                |     accel_top     | (4x4 INT8 Systolic Array)    |
-|                                                +-------------------+                              |
-+---------------------------------------------------------------------------------------------------+
+```mermaid
+flowchart LR
+    CPU["rv32i_core (5-Stage RV32I)"] --> IMEM["imem (16 KB)"]
+    CPU --> BUS["bus_interconnect"]
+    BUS --> DMEM["dmem (16 KB)"]
+    BUS --> PERIPH["host / timer / uart_lite"]
+    BUS --> DMA["soc_dma (0x8000_0060)"]
+    BUS --> AD["accel_adapter (0x8000_1000)"]
+    DMEM --> DMA
+    DMA -- "Legacy AXI byte mode" --> AD
+    DMA -- "Fast 32-bit staging stream (1 word/cyc)" --> ACC["accel_top (N=4 or N=8)"]
+    AD -- "AXI4-Lite" --> ACC
+    ACC --- PM["accel_perf_mon (0x40..0x64)"]
+    ACC --- RING["3-Bank Ring: feature_a / feature_b / feature_c"]
 ```
 
----
-
-## 3. RV32I CPU Pipeline Architecture
-
-The processor implements the unprivileged 32-bit RISC-V integer base instruction set (RV32I, 37 instructions) across a 5-stage in-order pipeline:
-
-```text
-  [IF Stage]           [ID Stage]           [EX Stage]          [MEM Stage]          [WB Stage]
-+------------+       +------------+       +------------+       +------------+       +------------+
-|  PC Reg    | ----> | Decode Unit| ----> | ALU / Shft | ----> | Load/Store | ----> | Reg Write  |
-|  IMEM Read |       | RegFile Rd |       | Branch Cmp |       | Bus Trans  |       | Multiplexer|
-+------------+       +------------+       +------------+       +------------+       +------------+
-       ^                                         |                   |                     |
-       |============= Hazard Stall / Flush ======|===================|                     |
-       |                                         ^                   |                     |
-       |=========================================+== Forwarding Data ======================|
-```
-
-- **IF (Instruction Fetch):** Generates $PC+4$ or branches/jumps; fetches 32-bit instructions from 16 KB `imem`.
-- **ID (Instruction Decode):** Decodes opcodes/immediates; accesses dual-read register file (32 x 32-bit, `x0=0`).
-- **EX (Execute):** 32-bit ALU (arithmetic, logic, shifts, comparisons) and branch comparator. Operands selected via forwarding multiplexers.
-- **MEM (Memory Access):** Load/store unit formatting byte, halfword, and word transactions with byte-enable strobes.
-- **WB (Writeback):** Commits ALU, memory, or link target values to the destination register.
-
-### Hazard & Wait-State Control
-- **Data Forwarding:** Priority 1 from EX/MEM stage; Priority 2 from MEM/WB stage.
-- **Load-Use Interlock:** Freezes PC and IF/ID, injecting a 1-cycle bubble into ID/EX when an instruction depends on a load currently in EX.
-- **Branch Resolution:** Taken branches resolve in EX with an exact 2-cycle penalty (flushes IF/ID and ID/EX).
-- **Bus Wait-State Interlock (`dmem_stall`):** When accessing multi-cycle slaves (e.g. accelerator adapter) or during DMA bursts, the hazard unit freezes PC, IF/ID, ID/EX, and EX/MEM while asserting `flush_mem_wb = dmem_stall` to inject a bubble into WB, preventing duplicate instruction retirement.
+### Key Upgrades on `feature/scalable-int8-soc` (vs. baseline `main` @ `e7041b2`)
+1. **Robust AI Model & QAT (`ml/`, `GS-01`):** Exact hardware-compatible `CompactCNN` (`Conv 1→8 3×3`, `Pool 2×2`, `Conv 8→8 3×3`, `Pool 2×2`, `FC 392→10`) with foldable BatchNorm, vectorized label-preserving augmentation, PTQ calibration tuning, and QAT fine-tuning — raising clean MNIST INT8 accuracy **96.44% → 98.67%** (`0.00 pp` quant drop), 11-corruption mean **89.60% → 97.51%** (`+7.91 pp`), and unseen USPS OOD **80.72% → 95.37%** (`+14.65 pp`).
+2. **Scalable `4×4` / `8×8` Systolic Architecture (`GS-02`):** Single parameterized RTL codebase controlled by `-DCNN_ARRAY_N=4` (16 PEs, `CAP_ID=0x01040408`) or `-DCNN_ARRAY_N=8` (64 PEs, `CAP_ID=0x01080808`), with synchronous `weights` BRAM inference (no async reset on `weight_read_q`).
+3. **True 3-Bank DMA-Computation Overlap (`GS-03`):** Circular permutation ring `{rd_bank, wr_bank, dma_bank}` guarantees compute read, compute write, and concurrent direct 32-bit staging DMA write target disjoint banks with zero dropped writes and automatic `stage_ready` backpressure. Fixed pre-existing `soc_dma.sv` bugs (`WR_SEL=2'b00` silent remap and `s_addr[5:2]` SoC decode bug) and `ctrl_unit.sv` back-to-back `DONE -> IDLE` bug.
+4. **Accelerator Performance Monitor (`GS-04`):** Dedicated 32-bit saturating counters at `0x8000_1040..0x8000_1064` with sticky overflow flags and exact conservation invariants (`exec == mac + idle`, `idle == pool + mem_stall`). Fixed `accel_adapter.sv` hardcoded `ADAPTER_STATUS[1]` (`busy`).
+5. **End-to-End Firmware & Verification (`GS-05`):** Updated `soc_cnn_inference.s` to dynamically discover `N` from `ACCEL_VERSION[23:16]` and drive `soc_dma` autonomously. Unified `run_all.py` (**91/91 PASS**), fixed `scripts/run_all_regressions.py` and `scripts/run_mnist_benchmark.py`, and achieved **300/300 bit-exact output logits** across 30 full SoC inferences.
+6. **Vivado 2026.1 Post-Route Signoff Analysis (`GS-06`):** Reproducible batch script `fpga/scripts/run_soc_impl.tcl` ran full synthesis, placement, routing, timing, and power estimates for both `N=4` and `N=8` on `xc7a100tcsg324-1`.
 
 ---
 
-## 4. INT8 CNN Accelerator Microarchitecture
+## 2. Final Benchmark Comparison (Baseline vs. Upgraded)
 
-The accelerator (`accel_top.sv`) executes deep neural network layer pipelines with dedicated spatial hardware:
-- **Systolic Array (`pe_array.sv`):** 2D mesh of 16 processing elements (PEs) organized in 4 rows and 4 columns.
-  - **Dataflow:** Weight-Stationary (WS) execution. 8-bit signed weights are preloaded into PE registers via `w_load_en` and held stationary during tile computation.
-  - **Feature Map Streaming:** 8-bit signed activations stream horizontally (left-to-right) through diagonal wavefront skew registers.
-  - **Partial-Sum Accumulation:** 32-bit signed partial sums accumulate vertically (top-to-bottom) across columns ($P_{\text{out}} \leftarrow P_{\text{in}} + A \times W$) and exit through deskew registers directly into the post-processing pipeline.
-- **Memory Subsystem (`mem_ctrl.sv`):** Manages on-chip ping-pong activation BRAMs (16 KB) and weight BRAMs (128x RAMB18E1 + 12x RAMB36E1) with registered boundary counters, driving high-throughput tensor address generation across convolutional tiles.
-- **Post-Processor (`post_proc.sv`):**
-  - Signed 32-bit bias addition: $\text{Acc} + \text{Bias}$.
-  - Requantization: Fixed-point scaling and arithmetic right-shift with convergent rounding ($+ (1 \ll (\text{shift}-1))$) and clipping to $[-128, 127]$.
-  - Activation & Pooling: ReLU activation and spatial $2 \times 2$ Max Pooling.
+### 2.1 Model Quality & Robustness (PyTorch FP32 / Bit-Exact INT8 Python Golden Model)
 
----
+| Benchmark | Baseline INT8 (`vectors/smoke/`) | Upgraded FP32 | Upgraded INT8 (`N=4` & `N=8`) | Delta vs. Baseline INT8 |
+| :--- | :---: | :---: | :---: | :---: |
+| **MNIST Clean Test (10,000)** | 96.44% | 98.67% | **98.67%** | **+2.23 pp** |
+| **MNIST Validation (6,000)** | 95.87% | 98.65% | **98.62%** | +2.75 pp |
+| Gaussian Noise (`σ=0.15`) | 94.09% | 98.49% | **98.45%** | +4.36 pp |
+| Gaussian Noise (`σ=0.25`) | 87.83% | 97.48% | **97.43%** | +9.60 pp |
+| Salt & Pepper (`p=0.05`) | 90.28% | 98.14% | **98.09%** | +7.81 pp |
+| Gaussian Blur (`σ=1.0`) | 95.90% | 98.63% | **98.60%** | +2.70 pp |
+| Rotation (`±15°`) | 94.64% | 97.74% | **97.67%** | +3.03 pp |
+| Translation (`±3 px`) | 65.16% | 96.81% | **96.79%** | **+31.63 pp** |
+| Scaling (`0.8×–1.2×`) | 93.97% | 98.19% | **98.24%** | +4.27 pp |
+| Contrast (`0.6×`) | 95.51% | 98.44% | **98.46%** | +2.95 pp |
+| Brightness (`+0.2`) | 86.23% | 98.12% | **98.13%** | +11.90 pp |
+| Occlusion (`6×6`) | 87.55% | 93.18% | **93.01%** | +5.46 pp |
+| Elastic Mild (2,000 subset) | 94.40% | 97.70% | **97.70%** | +3.30 pp |
+| **Mean Across 11 Corruptions** | **89.60%** | 97.54% | **97.51%** | **+7.91 pp** |
+| **USPS OOD Test (2,007)** | **80.72%** | 95.27% | **95.37%** | **+14.65 pp** |
 
-## 5. Bus Architecture & Register Map
+*Note:* Clean MNIST macro P/R/F1 for Upgraded INT8 = `0.9866 / 0.9867 / 0.9866`. On the legacy 10-image RTL subset (`0,1,2,3,4,7,8,11,18,61`), sample `#18` (`label=3`) is predicted `2` (logit `11` vs `9`), giving `9/10` on that tiny subset while achieving **100/100 bit-exact logits** and **+2.23 pp** across all 10,000 test images.
 
-Physical address space decoded by `bus_interconnect.sv`:
+### 2.2 Accelerator, DMA Overlap & SoC Latency (Icarus Verilog v12.0 Simulation)
 
-| Address Range | Device | Wait States | Function |
-| :--- | :--- | :---: | :--- |
-| `0x0000_0000 - 0x0000_3FFF` | `imem` (16 KB) | 0 | Instruction Memory |
-| `0x0000_4000 - 0x0000_7FFF` | `dmem` (16 KB) | 0 (or stalled during DMA) | Data Memory |
-| `0x8000_0000 - 0x8000_001F` | `host_interface` | 0 | Host control & status mailbox |
-| `0x8000_0020 - 0x8000_003F` | `timer` (HPMU) | 0 | 64-bit cycle timer & event counters |
-| `0x8000_0040 - 0x8000_005F` | `uart_lite` | 0 | Character debug console |
-| `0x8000_0060 - 0x8000_007F` | `soc_dma` | 0 | Autonomous Streaming DMA Engine |
-| `0x8000_1000 - 0x8000_10FF` | `accel_adapter` | Variable | INT8 Accelerator MMIO-AXI4 Window |
+| Metric | Baseline `main` (`N=4`, CPU loop) | Upgraded `N=4` (16 PEs, `soc_dma`) | Upgraded `N=8` (64 PEs, `soc_dma`) |
+| :--- | :---: | :---: | :---: |
+| **Capability ID (`0x8000_1008`)** | `0x01040408` | `0x01040408` | `0x01080808` |
+| **End-to-End SoC MNIST Latency** | **80,874 cyc** | **55,034 cyc** (`1.47×`) | **30,458 cyc** (`2.66×`) |
+| **Accelerator Compute (`PERF_EXEC`)** | 53,836 cyc | 53,834 cyc | **28,479 cyc** (`1.89×`) |
+| **DMA Active (1 image)** | N/A (CPU loop: 27,038 cyc overhead) | **785 cyc** (784 words) | **1,569 cyc** (1,568 words) |
+| **Legacy AXI Byte-DMA (real stalls)** | *(mock only: 982 cyc / 196 words)* | 13,333 cyc (784 words) | 26,661 cyc (1,568 words) |
+| **CPU Setup + Argmax Overhead** | Included in 27,038 cyc | 415 cyc | 410 cyc |
+| **3-Image Sequential vs. Overlapped** | Not supported | 164,294 → **162,694 cyc** | 90,581 → **87,413 cyc** |
+| **Measured Overlap Cycles (3 imgs)** | 0 cyc | **1,570 cyc** (100% hidden) | **3,138 cyc** (100% hidden) |
+| **Wavefront Active Ratio (`MAC/EXEC`)** | N/A | **39.87%** (`21,462/53,834`) | **31.31%** (`8,918/28,479`) |
+| **Throughput @ 100 MHz (ideal sim)** | 1,236.5 inf/s | 1,817.1 inf/s | **3,283.2 inf/s** |
+| **Throughput @ Post-Route $F_{\max}$** | — | **1,735.5 inf/s** (@ 95.51 MHz) | **2,991.3 inf/s** (@ 91.11 MHz) |
+| **Per-Layer Cycles (`L0/L1/L2/L3/L4`)** | — | `29017 / 2360 / 15956 / 596 / 5888` | `18433 / 1184 / 5399 / 302 / 3144` |
 
----
+### 2.3 FPGA Post-Route Results (AMD Vivado v2026.1, Artix-7 `xc7a100tcsg324-1`, OOC @ 100 MHz Target)
 
-## 6. Firmware Execution & DMA Acceleration
-
-The software runtime (`software/asm/soc_cnn_inference.s`) coordinates end-to-end inference:
-1. **Microcode Dispatch:** CPU writes layer control words (tile counts, dimensions, strides, quantization parameters) into `INSTR_W0..W3` and commits via `INSTR_ADDR`.
-2. **Tensor Streaming:**
-   - **Autonomous DMA Mode:** Program `DMA_SRC_ADDR = 0x5000`, `DMA_DST_ADDR = 0x0`, `DMA_LEN_WORDS = 196`, and write `0x19` to `DMA_CTRL_STATUS` (`WR_SEL=01`, `IRQ_EN=1`, `START=1`). The hardware bursts and unpacks the 784-byte image into accelerator SRAM in **982 clock cycles** (verified bit-exact via `tb_soc_dma`).
-   - **Software CPU Loop Mode:** CPU executes an MMIO load/store unpacking loop, consuming 27,038 cycles.
-3. **Execution Kickoff:** CPU asserts `ACCEL_CTRL[0]` (`START`).
-4. **Hardware Execution:** The accelerator executes Conv1 (3x3), Pool1 (2x2), Conv2 (3x3), Pool2 (2x2), and Dense layers in **53,836 cycles**.
-5. **Status Polling / IRQ:** CPU polls `ACCEL_STATUS[0]` or waits for `accel_irq_out`.
-6. **Result Readback & Argmax:** CPU reads 10 class logits via `RES_ADDR` / `RES_DATA` and executes a software argmax search in RV32I assembly to classify the winning digit (~350 cycles).
-7. **Total Latency Comparison:**
-   - **DMA Mode:** **~54,800 clock cycles** (~0.55 ms @ 100 MHz, **1,824 inferences/second**).
-   - **CPU Fallback Mode:** **80,874 clock cycles** (~0.81 ms @ 100 MHz, **1,236.5 inferences/second**).
-
----
-
-## 7. Model Accuracy & INT8 Quantization Semantics
-
-To establish complete transparency between model training, integer quantization, and hardware RTL simulation:
-
-1. **Floating-Point Baseline Model (FP32):**
-   - Trained on the full MNIST dataset (60,000 train, 10,000 test images).
-   - Test accuracy: **~98.2%**.
-2. **Quantized Software Golden Reference Model (INT8):**
-   - Symmetric 8-bit integer quantization across weights and activations with 32-bit accumulators.
-   - Evaluated on the full 10,000-image MNIST test set.
-   - Test accuracy: **~97.6%** (quantization loss: ~0.6% vs FP32).
-3. **Hardware RTL Verification Subset:**
-   - 10 representative test samples simulated cycle-by-cycle against the hardware accelerator.
-   - **10 / 10 samples correctly classified** by the integrated RISC-V SoC.
-   - **100 / 100 output logits (10 classes $\times$ 10 samples) match the software INT8 reference bit-for-bit**.
+| Resource / Metric | `soc_n4_ooc` (`4×4`, 16 PEs) | `soc_n8_ooc` (`8×8`, 64 PEs) | Available |
+| :--- | :---: | :---: | :---: |
+| **Slice LUTs** | 15,093 (23.81%) | 18,510 (29.20%) | 63,400 |
+| ├─ LUT as Logic | 8,942 (14.10%) | 11,175 (17.63%) | 63,400 |
+| └─ LUT as Distributed RAM | 6,144 (32.34%) | 7,168 (37.73%) | 19,000 |
+| **Slice Registers (FFs)** | 12,891 (10.17%) | 16,925 (13.35%) | 126,800 |
+| **Inferred Latches** | **0** | **0** | 0 |
+| **Block RAM Tiles** | 80 (59.26%; `16 RAMB36 + 128 RAMB18`) | **16 (11.85%; `16 RAMB36E1`)** | 135 |
+| **DSP48E1 Slices** | 32 (13.33%) | 88 (36.67%) | 240 |
+| **Routed Nets / Errors** | 21,809 / 21,809 (0 err) | 29,602 / 29,602 (0 err) | 100% |
+| **Post-Route Setup WNS** | **-0.470 ns** (257 / 50,572 fail) | **-0.976 ns** (604 / 69,495 fail) | ≥ 0.000 ns |
+| **Post-Route Hold WHS** | **+0.046 ns** (0 fail) | **+0.097 ns** (0 fail) | ≥ 0.000 ns |
+| **Est. Post-Route $F_{\max}$** | **95.51 MHz** | **91.11 MHz** | — |
+| **Est. Power (vectorless, NOT measured)** | **0.307 W** (0.217 dyn + 0.090 stat) | **0.340 W** (0.254 dyn + 0.085 stat) | — |
 
 ---
 
-## 8. Verification Methodology & Results
-
-The verification framework combines unit testbenches, directed ISA suites, constrained-random testing, and end-to-end SoC regressions:
+## 3. Reproducibility Commands
 
 ```powershell
-python run_all.py
-# or in-tree:
-python scripts/run_all_regressions.py
-```
+# 1. Verify Python golden model against exported vectors (baseline + upgraded N=4/N=8)
+python ml/golden_model.py
 
-### Master Regression Summary (79/79 PASS - 100% Success)
+# 2. Reproduce training, QAT, robustness evaluation, and dual N=4/N=8 vector export
+python -u ml/train.py --seed 42 --epochs 20 --qat-epochs 6
 
-| Verification Category | Suite / Testbench | Tests Run | Result | Details |
-| :--- | :--- | :---: | :---: | :--- |
-| **RV32I Core Directed** | `tb_cpu_interactive.sv` | 16 | **PASS** | Directed arithmetic, shifts, logic, corner division |
-| **RV32I ISA Compliance**| `interactive_cpu.s` | 1 | **PASS** | All 37 unprivileged instructions verified (Case 14) |
-| **RV32I Random Stress** | `run_interactive_cpu.py`| 50 | **PASS** | 50 randomized golden model stress vectors (Seed: 42) |
-| **Accelerator Units** | `tb_pe`, `tb_pe_array`, `tb_post_proc` | 3 | **PASS** | MAC math, systolic propagation, requantization |
-| **Memory & Control** | `tb_mem_ctrl_*`, `tb_ctrl_unit` | 3 | **PASS** | Tensor address generation, zero scan, FSM states |
-| **Accelerator Standalone**| `tb_top`, `tb_full_cnn` | 2 | **PASS** | Standalone 5-layer CNN testbench |
-| **SoC MMIO Adapter** | `tb_accel_adapter.sv` | 1 | **PASS** | Capability reg, watchdog timeout abort, W1C status reg |
-| **SoC Multi-Layer** | `tb_riscv_cnn_soc.sv (+CMD=2)` | 1 | **PASS** | 3-layer deterministic workload (Conv -> Pool -> FC) |
-| **SoC End-to-End MNIST**| `tb_riscv_cnn_soc.sv (+CMD=1)` | 2 | **PASS** | Samples #0 (Digit 7), #1 (Digit 2), 10 golden logits bit-exact |
-| **Total** | — | **79** | **100% PASS** | **Zero failures across all suites (Wall time: 30.5 s)** |
+# 3. Reassemble firmware (if editing software/asm/soc_cnn_inference.s)
+python software/assembler/riscv_assembler.py software/asm/soc_cnn_inference.s software/asm/soc_cnn_inference.hex
 
----
-
-## 9. FPGA Synthesis & Timing Closure (AMD Artix-7 xc7a100tcsg324-1)
-
-Implementation was performed in **AMD Vivado v2026.1 (64-bit)** at a 100 MHz target constraint (10.00 ns period).
-
-### 9.1 Standalone CPU Implementation (`cpu_fpga_top.sv`)
-- **Status:** **Timing Closed at 100 MHz**.
-- **Post-Route Timing:** Worst Negative Slack (WNS) = **+0.178 ns** ($F_{\max} \approx 101.8\text{ MHz}$). Total Negative Slack (TNS) = **0.000 ns**.
-- **Resource Utilization:**
-  - Slice LUTs: 4,834 (7.62% of 63,400)
-  - LUT as Distributed RAM: 2,292 (12.06% of SLICEM capacity)
-  - Flip-Flops: 2,126 (1.68% of 126,800)
-  - Block RAM / DSP: 0 / 135 tiles (0.00%)
-
-### 9.2 Integrated SoC Implementation (`riscv_cnn_soc_top.sv`)
-- **Status:** **Fully Placed, Routed & 100% Timing Closed at 100.00 MHz ($F_{\max} \approx 100.60\text{ MHz}$)**.
-- **Timing Signoff Metrics:**
-  - **Post-Route Setup Slack (WNS):** **+0.060 ns (MET)**
-  - **Post-Route Hold Slack (WHS):** **+0.103 ns (MET)**
-  - **Failing Endpoints:** **0 of 48,287**
-  - **Routing Status:** 21,495 of 21,495 nets fully routed (100.0%, 0 routing errors)
-- **Resource Utilization:**
-  - Slice LUTs: **15,348** (24.21% of 63,400)
-  - LUT as Distributed RAM: **6,144** (32.34% of 19,000) — down from 34,304 (180.69%)
-  - Slice Registers (FF): **12,551** (9.90% of 126,800)
-  - Block RAM Tiles: **76 / 135 (56.30%)** — 128 RAMB18E1 + 12 RAMB36E1 primitives
-  - DSP48E1 Multipliers: **16 / 240 (6.67%)**
-  - Inferred Latches: **0 (CLEAN)**
-
-### 9.3 Physical Board Top Wrapper & Constraints
-- Physical top-level module: `rtl/soc/riscv_cnn_soc_fpga_top.sv`.
-- Board constraint file: `fpga/constraints/riscv_cnn_soc_nexys_a7.xdc`.
-- Hardware features: 100 MHz oscillator input (`E3`), active-low reset button (`C12`), BTNC trigger (`N17`), 4 slide switches (`J15`, `L16`, `M13`, `R15`), 16 diagnostic LEDs, and a hardware UART serializer (115200 baud, 8-N-1) on pins `D4` (TX) and `C4` (RX).
-
----
-
-## 10. Reproducible Build & Simulation Instructions
-
-For complete fresh-checkout setup and reproduction steps, see [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md).
-
-```powershell
-# 1. Run Complete Master Regression (79 tests across CPU, CNN, and Integrated SoC)
+# 4. Run full 91-test master hardware regression (auto-rebuilds stale binaries)
 python run_all.py
 
-# 2. Run Integrated SoC In-Tree Regression Suite (79 tests)
-python scripts/run_all_regressions.py
+# 5. Run 10-sample end-to-end SoC MNIST benchmarks (baseline, upgraded N=4, upgraded N=8)
+python scripts/run_mnist_benchmark.py --model baseline --array-n 4 --samples 10
+python scripts/run_mnist_benchmark.py --model upgraded --array-n 4 --samples 10
+python scripts/run_mnist_benchmark.py --model upgraded --array-n 8 --samples 10
 
-# 3. Run Standalone CPU Interactive Regression
-python scripts/run_interactive_cpu.py --directed
-python scripts/run_interactive_cpu.py --random --count 50 --seed 42
-
-# 4. Run Multi-Sample MNIST Benchmark (10 test samples)
-python scripts/run_mnist_benchmark.py --samples 10
+# 6. Reproduce Vivado 2026.1 synthesis & full place-and-route
+vivado -mode batch -nojournal -nolog -source fpga/scripts/run_soc_impl.tcl -tclargs 4 ooc 10.000
+vivado -mode batch -nojournal -nolog -source fpga/scripts/run_soc_impl.tcl -tclargs 8 ooc 10.000
 ```
 
 ---
 
-## 11. Completed Milestones & Future Roadmap
+## 4. Documentation Index
 
-### Completed Milestones
-1. **Autonomous Streaming DMA Engine:** Created `rtl/peripherals/soc_dma.sv` with automatic 32-bit to 4×8-bit unpacking and target buffer bank selection, bursting 196 words in 982 cycles (~17× faster than CPU loop), cutting full inference from 80,874 to ~54,800 cycles.
-2. **Physical FPGA Top Wrapper & Pinout Mapping:** Created `riscv_cnn_soc_fpga_top.sv` and `fpga/constraints/riscv_cnn_soc_nexys_a7.xdc` for Digilent Nexys A7-100T with 16 LEDs, switches, pushbuttons, and a 115200-baud UART serializer.
-3. **Synchronous Block RAM Inference:** Refactored weight memory to synchronous reads with byte-write enables (`soc_mem_ctrl.sv`), reducing LUTRAM from 180.69% to 32.34% and freeing 28,160 LUTRAMs.
-4. **Complete 100 MHz Timing Closure:** Resolved critical path bottlenecks via registered coordinate scaling and decoupled pipeline datapath flushes, closing post-route timing at **+0.060 ns WNS**, **+0.103 ns WHS**, and **0 failing endpoints**.
-5. **Unified 80-Test Master Regression:** Synchronized `run_all.py` and `scripts/run_all_regressions.py` to test identical 80 cases (67 CPU, 8 INT8, 5 SoC) with 100% pass rates.
-6. **Bit-Exact Functional Equivalence:** Verified 100/100 output logits across 10 MNIST test samples matching software golden reference bit-for-bit.
-
-### Future Architecture Extensions
-1. **Dynamic Multi-Topology Microcode:** Adding runtime microcode reload over UART for arbitrary CNN and MLP topologies.
-2. **Vectored Interrupt Controller:** Integrating a standard RISC-V PLIC/CLINT to handle peripheral interrupts with priority levels.
-3. **Asymmetric INT8 / FP8 Acceleration:** Supporting asymmetric zero-points and FP8 formats for modern LLM and vision transformer inference.
+- [docs/CHANGELOG.md](docs/CHANGELOG.md) — Complete **GS-00 → GS-07** Goal Stamp audit & milestone ledger
+- [docs/REGISTER_MAP.md](docs/REGISTER_MAP.md) — Authoritative MMIO register map (including `soc_dma` & `accel_perf_mon` `0x40..0x64`)
+- [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) — Global SoC physical address map
+- [docs/VERIFICATION.md](docs/VERIFICATION.md) — 91/91 regression breakdown & exact verified logits
+- [docs/FPGA_RESULTS.md](docs/FPGA_RESULTS.md) — Vivado 2026.1 post-route `N=4` vs `N=8` analysis
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Processor, bus, and accelerator microarchitecture
+- [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) — Architectural boundaries & board-pending notes
 
 ---
 
-## 12. References & Attribution
+## 5. License
 
-- **[arxnav18/RISCV-EDGE-AI-CNN](https://github.com/arxnav18/RISCV-EDGE-AI-CNN):** Architectural reference for 5-stage RV32I integration with LeNet-5 CNN coprocessor and line-buffer spatial caching.
-- **[KakeruVon/RVCCC](https://github.com/KakeruVon/RVCCC):** CPU-controlled CNN integration on Xilinx Zynq-7020; hardware-software interface trade-offs and dual-port shared memory.
-- **[Kunaalr11/RISC-V-based-Accelerated-CNN-inference](https://github.com/Kunaalr11/RISC-V-based-Accelerated-Coprocesser-for-CNN-inference):** AXI4-Lite slave coprocessor interfacing and line-buffer reuse strategies.
-- **[Rishi192004/TPU-Lite-Systolic-Array-ML-Inference-Accelerator-SoC](https://github.com/Rishi192004/TPU-Lite-Systolic-Array-ML-Inference-Accelerator-SoC):** 8×8 systolic array architecture, double-buffered BRAM ping-ponging, and carry-save adder (CSA) retiming methodologies.
-
----
-
-## 13. License
-
-This project is open-source hardware and software licensed under the **MIT License** — see the [LICENSE](LICENSE) file for complete terms and copyright notices.
+Open-source hardware and software under the **MIT License** — see [LICENSE](LICENSE).

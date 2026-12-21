@@ -136,7 +136,40 @@
   - Upgraded `N=4` 10-sample SoC benchmark (`vectors/upgraded/n4/`): **10/10 (100.0%) bit-exact logits (100/100)**, 9/10 subset labels (sample #18: 3→2; full 10k test = **98.67%**), **55,034 avg cycles** (**1,817.1 inf/s @ 100 MHz**).
   - Upgraded `N=8` 10-sample SoC benchmark (`vectors/upgraded/n8/`): **10/10 (100.0%) bit-exact logits (100/100)**, 9/10 subset labels, **30,458 avg cycles** (**1,569 DMA cycles**, **28,479 accel cycles**, **3,283.2 inf/s @ 100 MHz** = **2.66× faster** than 80,874 baseline / **-62.34%** latency).
   - Note: Upgraded `N=4` and `N=8` produced identical integer logits on all 100/100 class scores (`max diff = 0`).
-- **Local Commit Hash:** Recorded as the commit containing this GS-05 entry (`git log -1`).
+- **Local Commit Hash:** `0d2f4a7`
+
+### GS-06 — Vivado 2026.1 FPGA Synthesis & Full Place-and-Route Completed (`N=4` & `N=8`)
+- **Date:** 2026-12-21 / 2026-12-22
+- **Tool / Device:** AMD Vivado `v2026.1 (64-bit, SW Build 6511674)` targeting Artix-7 `xc7a100tcsg324-1` (Digilent Nexys A7-100T), non-project OOC flow @ 100.00 MHz (`10.000 ns` period), `maxThreads=4`.
+- **Files Created / Modified:**
+  - `fpga/scripts/run_soc_impl.tcl` (reproducible parameterized batch Vivado script supporting `array_n` `4|8` and `mode` `ooc|board`)
+  - `fpga/reports/soc_n4_ooc/*` and `fpga/reports/soc_n8_ooc/*` (full synth + post-route utilization, timing summary, max paths, route status, power estimate, DRC, latch count, `summary.txt`)
+- **Measured Post-Route Results (`riscv_cnn_soc_top`, Out-of-Context):**
+  - **`soc_n4_ooc` (`4×4`, 16 PEs, 3-bank ring + PerfMon):** `15,093` Slice LUTs (23.81%; `6,144` LUTRAM = 32.34%), `12,891` FFs (10.17%), `0` latches, `80/135` BRAM tiles (59.26%: `16 RAMB36E1 + 128 RAMB18E1`), `32/240` DSP48E1 (13.33%), `21,809/21,809` nets routed (0 errors), `WNS=-0.470 ns` (`TNS=-37.276 ns`, 257/50,572 failing), `WHS=+0.046 ns` (0 failing), `WPWS=+3.750 ns`, **$F_{\max} = 95.51\text{ MHz}$**, est. vectorless power **0.307 W** (0.217 W dyn + 0.090 W stat). Critical path: `u_accel/memory/stride_val_reg[3]` → `DSP48E1` → `cur_row_base_reg[9]` (`10.495 ns`, 12 levels).
+  - **`soc_n8_ooc` (`8×8`, 64 PEs, 3-bank ring + PerfMon):** `18,510` Slice LUTs (29.20%; `7,168` LUTRAM = 37.73%), `16,925` FFs (13.35%), `0` latches, **`16/135` BRAM tiles (11.85%: `16 RAMB36E1`, optimal 64b×2048 packing)**, `88/240` DSP48E1 (36.67%), `29,602/29,602` nets routed (0 errors), `WNS=-0.976 ns` (`TNS=-226.660 ns`, 604/69,495 failing), `WHS=+0.097 ns` (0 failing), `WPWS=+3.750 ns`, **$F_{\max} = 91.11\text{ MHz}$**, est. vectorless power **0.340 W** (0.254 W dyn + 0.085 W stat). Critical path: `u_core/u_pipe_id_ex/ex_rs2_reg[1]` → forwarding → branch → `ex_pc_plus4_reg[28]/CE` (`10.687 ns`, 13 levels, 75.7% routing).
+- **Honest Blockers / Pending Items:**
+  - Neither `soc_n4_ooc` nor `soc_n8_ooc` closed strict 100.00 MHz timing in this pass (`-0.470 ns` / `-0.976 ns` WNS; both close cleanly with margin at **90 MHz** or with 1-stage pipelining on `mem_ctrl` `PLAN` / RV32I branch-forwarding path).
+  - Power numbers are **vectorless Vivado post-route estimates** (Medium confidence), NOT measured board power.
+  - No physical Digilent Nexys A7-100T FPGA board is connected, so board-wrapper (`riscv_cnn_soc_fpga_top`) bitstream programming and physical hardware inference remain pending.
+- **Local Commit Hash:** `9b6243c`
+
+### GS-07 — Final Benchmarking, Documentation Synchronization & Full Audit Completed
+- **Date:** 2026-12-22
+- **Files Updated:**
+  - `README.md` (complete rewrite reflecting upgraded `N=4`/`N=8` architecture, Mermaid diagram, exact GS-01 accuracy/robustness table, GS-02..GS-05 simulation & DMA-overlap table, GS-06 Vivado 2026.1 post-route table, reproduction commands, honest board-pending disclaimer)
+  - `docs/REGISTER_MAP.md` (authoritative MMIO map incl. `soc_dma` `s_addr[3:2]`/`STAGE_EN`/`ERR`/`STAGE_RDY`, `ACCEL_CTRL[2]` `USE_STAGED`, `ACCEL_STATUS[3]` `STAGE_READY`, dynamic `CAP_ID`, `ADAPTER_STATUS[1]` `busy`, and `PERF_CTRL..PERF_DMA_ACTIVE` `0x40..0x64` with invariants)
+  - `docs/MEMORY_MAP.md` (replaced stale/fictitious register table with accurate map & `N=4`/`N=8` accelerator buffer sizing)
+  - `docs/VERIFICATION.md` (replaced stale 79-test table and incorrect logits with exact 91/91 regression, verified logits, 30-sample SoC benchmarks, and DMA overlap metrics)
+  - `docs/FPGA_RESULTS.md` (promoted reproduced Vivado 2026.1 post-route `soc_n4_ooc` & `soc_n8_ooc` results; noted historical baseline lacked committed `.tcl`/`.rpt` scripts)
+  - `docs/CHANGELOG.md` (this GS-07 record)
+- **Final Cross-Check & Repository Audit:**
+  - Re-ran full 91-test master regression (`python run_all.py`) and verified `0` failures, `0` stale binaries, clean diff vs `main` (`e7041b2`).
+  - Confirmed zero temporary build artifacts (`.vvp`, `.vcd`, `.dcp`, `.jou`, `.log`, `ml/data/`) tracked by Git.
+  - Confirmed zero credentials, tokens, or pushes performed; remote untouched; `main` untouched at `e7041b2`.
+- **Remaining Pending Items (Honestly Documented):**
+  - Physical Digilent Nexys A7-100T board validation & board power measurement (no hardware board connected).
+  - Optional 1-stage pipelining of `mem_ctrl` `PLAN` (`-0.470 ns` @ 100 MHz for `N=4`) and RV32I branch-forwarding path (`-0.976 ns` @ 100 MHz for `N=8`) if strict 100 MHz closure is desired (both close cleanly at 90 MHz today).
+- **Local Commit Hash:** Recorded as the final GS-07 commit on `feature/scalable-int8-soc` (`git log -1`).
 
 ---
 
