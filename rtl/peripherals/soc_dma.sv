@@ -101,7 +101,8 @@ module soc_dma (
   logic        start_stage_en;
   logic        start_invalid;
 
-  wire [3:0] s_reg_idx = s_addr[5:2];
+  // Use addr[3:2] so both base-relative offsets (0x00..0x0C) and SoC MMIO addresses (0x8000_0060..0x6C) decode cleanly
+  wire [3:0] s_reg_idx = {2'b00, s_addr[3:2]};
   assign start_req      = s_req && s_we && (s_reg_idx == 4'h3) && s_wdata[0];
   assign start_stage_en = s_wdata[6];
   assign start_invalid  = (reg_len_words == 16'd0) || (reg_src_addr[1:0] != 2'b00) ||

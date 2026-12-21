@@ -8,6 +8,7 @@
 
 .equ ACCEL_CTRL,       0x80001000
 .equ ACCEL_STATUS,     0x80001004
+.equ ACCEL_VERSION,    0x80001008
 .equ ACCEL_DMA_ADDR,   0x80001010
 .equ ACCEL_DMA_DATA,   0x80001014
 .equ ACCEL_RES_ADDR,   0x80001018
@@ -17,6 +18,12 @@
 .equ ACCEL_INSTR_W2,   0x80001028
 .equ ACCEL_INSTR_W3,   0x8000102C
 .equ ACCEL_INSTR_ADDR, 0x80001030
+.equ ACCEL_PERF_CTRL,  0x80001040
+
+.equ DMA_SRC_ADDR,     0x80000060
+.equ DMA_DST_ADDR,     0x80000064
+.equ DMA_LEN_WORDS,    0x80000068
+.equ DMA_CTRL_STATUS,  0x8000006C
 
 .equ BUF_IMAGE,        0x00005000
 .equ BUF_SCORES,       0x00007000
@@ -183,37 +190,46 @@ read_small_loop:
     j finish_soc_inference
 
 run_mnist_inference:
-    li t0, ACCEL_DMA_ADDR
-    sw x0, 0(t0)
+    # Discover systolic array dimension N from CAP_ID (ACCEL_VERSION[23:16])
+    li t0, ACCEL_VERSION
+    lw t1, 0(t0)
+    srli t1, t1, 16
+    andi t1, t1, 0xFF
+    # Input image size in 32-bit words = 28*28*(N/4) = 196*N = (N<<7)+(N<<6)+(N<<2)
+    slli t2, t1, 7
+    slli t3, t1, 6
+    add  t2, t2, t3
+    slli t3, t1, 2
+    add  t2, t2, t3
 
-    li t1, BUF_IMAGE
-    li t2, ACCEL_DMA_DATA
-    li t3, 784
-
-transfer_image_loop:
-    lw   t4, 0(t1)
-    andi t5, t4, 0xFF
-    ori  t5, t5, 0x100
-    sw   t5, 0(t2)
-    srli t5, t4, 8
-    andi t5, t5, 0xFF
-    ori  t5, t5, 0x100
-    sw   t5, 0(t2)
-    srli t5, t4, 16
-    andi t5, t5, 0xFF
-    ori  t5, t5, 0x100
-    sw   t5, 0(t2)
-    srli t5, t4, 24
-    andi t5, t5, 0xFF
-    ori  t5, t5, 0x100
-    sw   t5, 0(t2)
-
-    addi t1, t1, 4
-    addi t3, t3, -1
-    bnez t3, transfer_image_loop
-
-    li t0, ACCEL_CTRL
+    # Clear accelerator perf counters and leave enabled (CLR=1, EN=1 -> 0x3, then EN=1 -> 0x1)
+    li t0, ACCEL_PERF_CTRL
+    li t1, 3
+    sw t1, 0(t0)
     li t1, 1
+    sw t1, 0(t0)
+
+    # Launch autonomous direct 32-bit staging DMA (STAGE_EN=1, WR_SEL=01, IRQ_EN=1, START=1 -> 0x59)
+    li t0, DMA_SRC_ADDR
+    li t1, BUF_IMAGE
+    sw t1, 0(t0)
+    sw x0, 4(t0)
+    sw t2, 8(t0)
+    li t1, 0x59
+    sw t1, 12(t0)
+
+poll_dma_done:
+    lw   t1, 12(t0)
+    andi t2, t1, 2
+    bnez t2, poll_dma_done
+
+    # Clear DMA DONE bit (W1C bit 2)
+    li t1, 0x04
+    sw t1, 12(t0)
+
+    # Kick accelerator using staged bank (USE_STAGED=1, START=1 -> 0x05)
+    li t0, ACCEL_CTRL
+    li t1, 5
     sw t1, 0(t0)
 
     li t0, ACCEL_STATUS

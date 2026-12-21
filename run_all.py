@@ -1,163 +1,110 @@
-"""
-================================================================================
-File: run_all.py
-Description: Master Automated Regression & Hardware Verification Suite for the
-             Heterogeneous RISC-V RV32I Processor + INT8 CNN Accelerator SoC.
-================================================================================
-Validates all three execution tiers (79 Total Tests - 100% Standalone in SOC):
-  1. Mode 1 (Standalone RV32I Processor): 67 Tests
-     - 16 Directed Arithmetic, Logical, Shift, Comparison & Division Corner Cases
-     - 1 Comprehensive 37-Instruction RV32I ISA Compliance Suite (CMD=14)
-     - 50 Randomized Arithmetic, Multiply & Divide Vectors (Seed 42)
-  2. Mode 2 (Standalone INT8 CNN Hardware Accelerator): 8 Tests
-     - Processing Element (PE) MAC & Saturation
-     - 4x4 2D Systolic PE Array Interconnect & Data Skewing
-     - Post-Processor (Bias Addition, ReLU, Scaling, Max Pooling)
-     - Memory Controller Random & Zero-Scan Address Generators
-     - Finite State Machine Control Unit & Microcode Sequencing
-     - Top-Level Accelerator Integration & Full 5-Layer CNN Testbench
-  3. Mode 3 (Integrated RISC-V + INT8 CNN SoC): 4 Tests
-     - MMIO Adapter & Hardware Watchdog Verification (tb_accel_adapter)
-     - Small Deterministic 3-Layer Workload (Conv -> Pool -> FC, CMD=2)
-     - Full MNIST Inference Sample #0 (Ground Truth = 7, 10/10 Bit-Exact Logits)
-     - Full MNIST Inference Sample #1 (Ground Truth = 2, 10/10 Bit-Exact Logits)
-================================================================================
+"""Master Automated Regression Suite for the RISC-V RV32I + Scalable INT8 CNN SoC.
+
+Always recompiles simulation binaries cleanly when sources change (or via --rebuild),
+prints actual parsed outputs (never hardcoded), and verifies:
+  1. Mode 1 (Standalone RV32I Core): 67 tests (16 directed, 37-instr ISA, 50 random seed 42)
+  2. Mode 2 (Scalable INT8 CNN Accelerator): 14 tests (legacy unit suite + directed arith
+     + repeated inference + perf monitor + scalable array N=4/N=8 + full 5-layer CNN N=4/N=8)
+  3. Mode 3 (Integrated SoC & DMA Overlap): 9 tests (adapter, legacy DMA, overlap N=4/N=8,
+     CMD=2 3-layer, baseline MNIST #0/#1, upgraded MNIST #0 N=4 & N=8)
 """
 
-import sys
-import os
-import re
-import time
-import json
+from __future__ import annotations
+
 import argparse
+import json
+import random
+import re
 import subprocess
+import sys
+import time
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent
-DOCS_DIR = ROOT_DIR / "docs"
 TEMP_DIR = ROOT_DIR / "temp_accel_test"
-VECTORS_DIR = ROOT_DIR / "vectors" / "mnist_rtl_subset"
+BASE_VECTORS_DIR = ROOT_DIR / "vectors" / "mnist_rtl_subset"
+UPGR_N4_DIR = ROOT_DIR / "vectors" / "upgraded" / "n4"
+UPGR_N8_DIR = ROOT_DIR / "vectors" / "upgraded" / "n8"
 
-CPU_VVP = ROOT_DIR / "bin_cpu_interactive.vvp"
-SOC_VVP = ROOT_DIR / "bin_riscv_cnn_soc.vvp"
-ADAPTER_VVP = ROOT_DIR / "bin_accel_adapter.vvp"
-DMA_VVP = ROOT_DIR / "bin_soc_dma.vvp"
+CPU_SRCS = [
+    "rtl/core/riscv_pkg.sv", "rtl/core/alu.sv", "rtl/core/regfile.sv",
+    "rtl/core/imm_gen.sv", "rtl/core/decoder.sv", "rtl/core/branch_unit.sv",
+    "rtl/core/forwarding_unit.sv", "rtl/core/hazard_unit.sv",
+    "rtl/core/pipe_reg_if_id.sv", "rtl/core/pipe_reg_id_ex.sv",
+    "rtl/core/pipe_reg_ex_mem.sv", "rtl/core/pipe_reg_mem_wb.sv",
+    "rtl/core/load_store_unit.sv", "rtl/core/rv32i_core.sv",
+]
+
+ACCEL_SRCS = [
+    "rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv",
+    "rtl/accelerator/pe_array.sv", "rtl/accelerator/post_proc.sv",
+    "rtl/accelerator/mem_ctrl.sv", "rtl/accelerator/ctrl_unit.sv",
+    "rtl/accelerator/accel_perf_mon.sv", "rtl/accelerator/accel_top.sv",
+]
+
+SOC_SRCS = (
+    CPU_SRCS
+    + [
+        "rtl/memory/ram_sync.sv", "rtl/memory/imem.sv", "rtl/memory/dmem.sv",
+        "rtl/peripherals/host_interface.sv", "rtl/peripherals/timer.sv",
+        "rtl/peripherals/uart_lite.sv", "rtl/peripherals/soc_dma.sv",
+        "rtl/interconnect/bus_interconnect.sv",
+        "rtl/accelerator/accel_adapter.sv",
+    ]
+    + ACCEL_SRCS
+    + ["rtl/soc/riscv_cnn_soc_top.sv"]
+)
 
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
-from run_interactive_cpu import python_reference
+from run_interactive_cpu import python_reference  # noqa: E402
 
-def load_golden_logits(sample_id):
-    gpath = VECTORS_DIR / str(sample_id) / "golden_layer4.hex"
-    with open(gpath, "r", encoding="ascii") as f:
+
+def load_golden_logits(hex_path: Path, array_n: int = 4) -> List[int]:
+    with open(hex_path, "r", encoding="ascii") as f:
         words = [line.strip() for line in f if line.strip()]
-    logits = []
-    for w in words[:3]:
+    logits: List[int] = []
+    for w in words:
         val = int(w, 16)
-        for b in range(4):
+        for b in range(array_n):
             bv = (val >> (b * 8)) & 0xFF
-            if bv >= 128:
-                bv -= 256
-            logits.append(bv)
+            logits.append(bv - 256 if bv >= 128 else bv)
     return logits[:10]
 
-def run_cmd(cmd, cwd=ROOT_DIR, timeout=300):
-    start_t = time.time()
+
+def run_cmd(cmd: List[str], cwd: Path = ROOT_DIR, timeout: int = 300) -> Tuple[bool, str, str, float]:
+    t0 = time.time()
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(cwd),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=timeout
-        )
-        elapsed = time.time() - start_t
-        return (proc.returncode == 0, proc.stdout, proc.stderr, elapsed)
+        proc = subprocess.run(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return (proc.returncode == 0, proc.stdout, proc.stderr, time.time() - t0)
     except subprocess.TimeoutExpired:
-        return (False, "", f"Timeout after {timeout} seconds", time.time() - start_t)
+        return (False, "", f"Timeout after {timeout} seconds", time.time() - t0)
 
-def ensure_binaries():
-    TEMP_DIR.mkdir(exist_ok=True)
-    DOCS_DIR.mkdir(exist_ok=True)
 
-    if not CPU_VVP.exists():
-        srcs = [
-            "rtl/core/riscv_pkg.sv", "rtl/core/alu.sv", "rtl/core/regfile.sv",
-            "rtl/core/imm_gen.sv", "rtl/core/decoder.sv", "rtl/core/branch_unit.sv",
-            "rtl/core/forwarding_unit.sv", "rtl/core/hazard_unit.sv",
-            "rtl/core/pipe_reg_if_id.sv", "rtl/core/pipe_reg_id_ex.sv",
-            "rtl/core/pipe_reg_ex_mem.sv", "rtl/core/pipe_reg_mem_wb.sv",
-            "rtl/core/load_store_unit.sv", "rtl/core/rv32i_core.sv",
-            "rtl/memory/ram_sync.sv", "rtl/memory/imem.sv", "rtl/memory/dmem.sv",
-            "rtl/peripherals/host_interface.sv", "rtl/peripherals/timer.sv",
-            "rtl/peripherals/uart_lite.sv", "rtl/interconnect/bus_interconnect.sv",
-            "rtl/soc/cpu_standalone_top.sv", "tb/cpu/tb_cpu_interactive.sv"
-        ]
-        cmd = ["iverilog", "-g2012", "-s", "tb_cpu_interactive", "-o", str(CPU_VVP)] + [str(ROOT_DIR / s) for s in srcs]
-        ok, _, err, _ = run_cmd(cmd, cwd=ROOT_DIR)
-        if not ok:
-            print(f"[ERROR] Failed to compile CPU binary: {err}")
-            sys.exit(1)
+def compile_if_needed(top: str, sources: List[str], out_vvp: Path, defines: Optional[List[str]] = None, force: bool = False) -> None:
+    src_paths = [ROOT_DIR / s for s in sources]
+    needs_build = force or (not out_vvp.exists())
+    if not needs_build:
+        out_mtime = out_vvp.stat().st_mtime
+        if any(p.stat().st_mtime > out_mtime for p in src_paths):
+            needs_build = True
+    if not needs_build:
+        return
+    cmd = ["iverilog", "-g2012"]
+    if defines:
+        cmd.extend(defines)
+    cmd.extend(["-s", top, "-o", str(out_vvp)] + [str(p) for p in src_paths])
+    ok, _, err, _ = run_cmd(cmd)
+    if not ok:
+        print(f"[ERROR] Failed to compile {top}:\n{err}")
+        sys.exit(1)
 
-    if not SOC_VVP.exists():
-        srcs = [
-            "rtl/core/riscv_pkg.sv", "rtl/core/alu.sv", "rtl/core/regfile.sv",
-            "rtl/core/imm_gen.sv", "rtl/core/decoder.sv", "rtl/core/branch_unit.sv",
-            "rtl/core/forwarding_unit.sv", "rtl/core/hazard_unit.sv",
-            "rtl/core/pipe_reg_if_id.sv", "rtl/core/pipe_reg_id_ex.sv",
-            "rtl/core/pipe_reg_ex_mem.sv", "rtl/core/pipe_reg_mem_wb.sv",
-            "rtl/core/load_store_unit.sv", "rtl/core/rv32i_core.sv",
-            "rtl/memory/ram_sync.sv", "rtl/memory/imem.sv", "rtl/memory/dmem.sv",
-            "rtl/peripherals/host_interface.sv", "rtl/peripherals/timer.sv",
-            "rtl/peripherals/uart_lite.sv", "rtl/peripherals/soc_dma.sv",
-            "rtl/interconnect/bus_interconnect.sv",
-            "rtl/accelerator/accel_adapter.sv",
-            "rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv",
-            "rtl/accelerator/pe_array.sv", "rtl/accelerator/post_proc.sv",
-            "rtl/accelerator/mem_ctrl.sv", "rtl/accelerator/ctrl_unit.sv",
-            "rtl/accelerator/accel_top.sv",
-            "rtl/soc/riscv_cnn_soc_top.sv", "tb/integration/tb_riscv_cnn_soc.sv"
-        ]
-        cmd = ["iverilog", "-g2012", "-s", "tb_riscv_cnn_soc", "-o", str(SOC_VVP)] + [str(ROOT_DIR / s) for s in srcs]
-        ok, _, err, _ = run_cmd(cmd, cwd=ROOT_DIR)
-        if not ok:
-            print(f"[ERROR] Failed to compile SoC binary: {err}")
-            sys.exit(1)
 
-    if not ADAPTER_VVP.exists():
-        srcs = [
-            "rtl/accelerator/cnn_pkg.sv",
-            "rtl/accelerator/pe.sv",
-            "rtl/accelerator/pe_array.sv",
-            "rtl/accelerator/post_proc.sv",
-            "rtl/accelerator/mem_ctrl.sv",
-            "rtl/accelerator/ctrl_unit.sv",
-            "rtl/accelerator/accel_top.sv",
-            "rtl/accelerator/accel_adapter.sv",
-            "tb/accelerator/tb_accel_adapter.sv"
-        ]
-        cmd = ["iverilog", "-g2012", "-s", "tb_accel_adapter", "-o", str(ADAPTER_VVP)] + [str(ROOT_DIR / s) for s in srcs]
-        ok, _, err, _ = run_cmd(cmd, cwd=ROOT_DIR)
-        if not ok:
-            print(f"[ERROR] Failed to compile Adapter binary: {err}")
-            sys.exit(1)
-
-    if not DMA_VVP.exists():
-        srcs = [
-            "rtl/peripherals/soc_dma.sv",
-            "tb/accelerator/tb_soc_dma.sv"
-        ]
-        cmd = ["iverilog", "-g2012", "-s", "tb_soc_dma", "-o", str(DMA_VVP)] + [str(ROOT_DIR / s) for s in srcs]
-        ok, _, err, _ = run_cmd(cmd, cwd=ROOT_DIR)
-        if not ok:
-            print(f"[ERROR] Failed to compile DMA binary: {err}")
-            sys.exit(1)
-
-def run_cpu_suite():
+def run_cpu_suite(cpu_vvp: Path):
     results = []
-    print("\n" + "="*80)
-    print("MODE 1: STANDALONE RISC-V CPU VERIFICATION SUITE")
-    print("="*80)
+    print("\n" + "=" * 80)
+    print("MODE 1: STANDALONE RISC-V RV32I CPU VERIFICATION SUITE")
+    print("=" * 80)
 
     directed_cases = [
         {"cmd": 1, "a": 25, "b": 17, "exp_res": 42, "name": "Addition (25 + 17)"},
@@ -179,56 +126,29 @@ def run_cpu_suite():
     ]
 
     for tc in directed_cases:
-        args = ["vvp", str(CPU_VVP), f"+CMD={tc['cmd']}", f"+OP_A={tc['a']}", f"+OP_B={tc['b']}"]
-        ok, out, _, elapsed = run_cmd(args, cwd=ROOT_DIR)
+        ok, out, _, elapsed = run_cmd(["vvp", str(cpu_vvp), f"+CMD={tc['cmd']}", f"+OP_A={tc['a']}", f"+OP_B={tc['b']}"])
         res_m = re.search(r"CPU_RESULT_DEC=(-?\d+)", out)
         hi_m = re.search(r"CPU_RESULT_HI_DEC=(-?\d+)", out)
         cyc_m = re.search(r"CPU_CYCLES=(\d+)", out)
-
         res_val = int(res_m.group(1)) if res_m else None
         hi_val = int(hi_m.group(1)) if hi_m else None
         cycles = int(cyc_m.group(1)) if cyc_m else None
-
-        match = (res_val == tc["exp_res"])
-        if "exp_hi" in tc:
-            match = match and (hi_val == tc["exp_hi"])
-
+        match = (res_val == tc["exp_res"]) and ("exp_hi" not in tc or hi_val == tc["exp_hi"])
         status = "PASS" if (ok and match) else "FAIL"
-        results.append({
-            "suite": "CPU",
-            "name": tc["name"],
-            "status": status,
-            "cycles": cycles,
-            "time_ms": round(elapsed * 1000, 2),
-            "details": f"Result={res_val}, Expected={tc['exp_res']}"
-        })
-        print(f"  [{status}] {tc['name']:<45} Result={res_val:<12} Cycles={cycles:<6} ({elapsed*1000:.1f} ms)")
+        results.append({"suite": "CPU", "name": tc["name"], "status": status, "cycles": cycles, "time_ms": round(elapsed * 1000, 2), "details": f"Result={res_val}, Expected={tc['exp_res']}"})
+        print(f"  [{status}] {tc['name']:<45} Result={str(res_val):<12} Cycles={str(cycles):<6} ({elapsed*1000:.1f} ms)")
 
-    print("\n  [*] Running Full RV32I ISA Verification (All 37 Instructions)...")
-    args = ["vvp", str(CPU_VVP), "+CMD=14", "+OP_A=0", "+OP_B=0"]
-    ok, out, _, elapsed = run_cmd(args, cwd=ROOT_DIR)
+    ok, out, _, elapsed = run_cmd(["vvp", str(cpu_vvp), "+CMD=14", "+OP_A=0", "+OP_B=0"])
     res_m = re.search(r"CPU_RESULT_DEC=(-?\d+)", out)
     hi_m = re.search(r"CPU_RESULT_HI_HEX=(0x[0-9A-Fa-f]+)", out)
     cyc_m = re.search(r"CPU_CYCLES=(\d+)", out)
-
     res_val = int(res_m.group(1)) if res_m else None
     hi_hex = hi_m.group(1) if hi_m else ""
     cycles = int(cyc_m.group(1)) if cyc_m else None
+    status = "PASS" if (ok and res_val == 37 and hi_hex.upper() == "0X50415353") else "FAIL"
+    results.append({"suite": "CPU", "name": "Full RV32I ISA 37-Instruction Hardware Verification", "status": status, "cycles": cycles, "time_ms": round(elapsed * 1000, 2), "details": f"Instructions Verified: {res_val}/37, StatusWord={hi_hex}"})
+    print(f"  [{status}] Full RV32I ISA ({res_val}/37 Instructions Verified)     Cycles={str(cycles):<6} ({elapsed*1000:.1f} ms)")
 
-    match = (res_val == 37 and hi_hex.upper() == "0X50415353")
-    status = "PASS" if (ok and match) else "FAIL"
-    results.append({
-        "suite": "CPU",
-        "name": "Full RV32I ISA 37-Instruction Hardware Verification",
-        "status": status,
-        "cycles": cycles,
-        "time_ms": round(elapsed * 1000, 2),
-        "details": f"Instructions Verified: {res_val}/37, StatusWord={hi_hex}"
-    })
-    print(f"  [{status}] Full RV32I ISA (37/37 Instructions Verified)     Cycles={cycles:<6} ({elapsed*1000:.1f} ms)")
-
-    print("\n  [*] Running 50 Randomized Operations (Seed 42)...")
-    import random
     rng = random.Random(42)
     rand_pass = 0
     for i in range(50):
@@ -236,211 +156,211 @@ def run_cpu_suite():
         a = rng.randint(-1000, 1000)
         b = rng.randint(-1000, 1000)
         exp_lo, _ = python_reference(op, a, b)
-        args = ["vvp", str(CPU_VVP), f"+CMD={op}", f"+OP_A={a}", f"+OP_B={b}"]
-        ok, out, _, el = run_cmd(args, cwd=ROOT_DIR)
+        ok, out, _, el = run_cmd(["vvp", str(cpu_vvp), f"+CMD={op}", f"+OP_A={a}", f"+OP_B={b}"])
         res_m = re.search(r"RESULT_DEC=(-?\d+)", out)
-        res_val = int(res_m.group(1)) if res_m else None
         cyc_m = re.search(r"CPU_CYCLES=(\d+)", out)
+        res_val = int(res_m.group(1)) if res_m else None
         cycles = int(cyc_m.group(1)) if cyc_m else None
-        matched = (res_val == exp_lo)
+        matched = (ok and res_val == exp_lo)
         if matched:
             rand_pass += 1
-        results.append({
-            "suite": "CPU",
-            "name": f"Randomized Op #{i+1:02d} (CMD={op}, A={a}, B={b})",
-            "status": "PASS" if (ok and matched) else "FAIL",
-            "cycles": cycles,
-            "time_ms": round(el * 1000, 2),
-            "details": f"Result={res_val}, Expected={exp_lo}"
-        })
-
-    rand_status = "PASS" if rand_pass == 50 else "FAIL"
-    print(f"  [{rand_status}] Randomized Arithmetic Suite (50 Tests)          Score={rand_pass}/50 PASS")
-
+        results.append({"suite": "CPU", "name": f"Randomized Op #{i+1:02d} (CMD={op}, A={a}, B={b})", "status": "PASS" if matched else "FAIL", "cycles": cycles, "time_ms": round(el * 1000, 2), "details": f"Result={res_val}, Expected={exp_lo}"})
+    print(f"  [{'PASS' if rand_pass == 50 else 'FAIL'}] Randomized Arithmetic Suite (50 Tests)          Score={rand_pass}/50 PASS")
     return results
 
-def run_cnn_suite():
-    results = []
-    print("\n" + "="*80)
-    print("MODE 2: STANDALONE INT8 CNN HARDWARE ACCELERATOR TESTBENCHES")
-    print("="*80)
 
-    tests = [
-        ("tb_pe", ["rtl/accelerator/pe.sv", "tb/accel_unit/tb_pe.sv"]),
-        ("tb_pe_array", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/pe_array.sv", "tb/accel_unit/tb_pe_array.sv"]),
-        ("tb_post_proc", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/post_proc.sv", "tb/accel_unit/tb_post_proc.sv"]),
-        ("tb_mem_ctrl_random", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/mem_ctrl.sv", "tb/accel_unit/tb_mem_ctrl_random.sv"]),
-        ("tb_mem_ctrl_zero_scan", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/mem_ctrl.sv", "tb/accel_unit/tb_mem_ctrl_zero_scan.sv"]),
-        ("tb_ctrl_unit", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/ctrl_unit.sv", "tb/accel_unit/tb_ctrl_unit.sv"]),
-        ("tb_top", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/pe_array.sv", "rtl/accelerator/post_proc.sv", "rtl/accelerator/mem_ctrl.sv", "rtl/accelerator/ctrl_unit.sv", "rtl/accelerator/accel_top.sv", "tb/accel_unit/tb_top.sv"]),
-        ("tb_full_cnn", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/pe_array.sv", "rtl/accelerator/post_proc.sv", "rtl/accelerator/mem_ctrl.sv", "rtl/accelerator/ctrl_unit.sv", "rtl/accelerator/accel_top.sv", "tb/accel_unit/tb_full_cnn.sv"]),
+def run_cnn_suite(force_rebuild: bool):
+    results = []
+    print("\n" + "=" * 80)
+    print("MODE 2: SCALABLE INT8 CNN ACCELERATOR UNIT & SUBSYSTEM TESTS")
+    print("=" * 80)
+
+    specs = [
+        ("tb_pe", "tb_pe", ["rtl/accelerator/pe.sv", "tb/accel_unit/tb_pe.sv"], []),
+        ("tb_pe_array", "tb_pe_array", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/pe_array.sv", "tb/accel_unit/tb_pe_array.sv"], []),
+        ("tb_post_proc", "tb_post_proc", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/post_proc.sv", "tb/accel_unit/tb_post_proc.sv"], []),
+        ("tb_directed_arith", "tb_directed_arith", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/post_proc.sv", "tb/accel_unit/tb_directed_arith.sv"], []),
+        ("tb_mem_ctrl_random", "tb_mem_ctrl_random", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/mem_ctrl.sv", "tb/accel_unit/tb_mem_ctrl_random.sv"], []),
+        ("tb_mem_ctrl_zero_scan", "tb_mem_ctrl_zero_scan", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/mem_ctrl.sv", "tb/accel_unit/tb_mem_ctrl_zero_scan.sv"], []),
+        ("tb_ctrl_unit", "tb_ctrl_unit", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/ctrl_unit.sv", "tb/accel_unit/tb_ctrl_unit.sv"], []),
+        ("tb_accel_perf_mon", "tb_accel_perf_mon", ["rtl/accelerator/accel_perf_mon.sv", "tb/accelerator/tb_accel_perf_mon.sv"], []),
+        ("tb_top", "tb_top", ACCEL_SRCS + ["tb/accel_unit/tb_top.sv"], []),
+        ("tb_full_cnn", "tb_full_cnn", ACCEL_SRCS + ["tb/accel_unit/tb_full_cnn.sv"], []),
+        ("tb_repeated_inference", "tb_repeated_inference", ACCEL_SRCS + ["tb/accel_unit/tb_repeated_inference.sv"], []),
+        ("tb_scalable_array_n4", "tb_scalable_array", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/pe_array.sv", "tb/accel_unit/tb_scalable_array.sv"], ["-DCNN_ARRAY_N=4"]),
+        ("tb_scalable_array_n8", "tb_scalable_array", ["rtl/accelerator/cnn_pkg.sv", "rtl/accelerator/pe.sv", "rtl/accelerator/pe_array.sv", "tb/accel_unit/tb_scalable_array.sv"], ["-DCNN_ARRAY_N=8"]),
+        ("tb_scalable_cnn_n4", "tb_scalable_cnn", ACCEL_SRCS + ["tb/accel_unit/tb_scalable_cnn.sv"], ["-DCNN_ARRAY_N=4"]),
+        ("tb_scalable_cnn_n8", "tb_scalable_cnn", ACCEL_SRCS + ["tb/accel_unit/tb_scalable_cnn.sv"], ["-DCNN_ARRAY_N=8"]),
     ]
 
-    for name, sources in tests:
-        vvp_out = TEMP_DIR / f"{name}.vvp"
-        compile_cmd = ["iverilog", "-g2012", "-s", name, "-o", str(vvp_out)] + [str(ROOT_DIR / s) for s in sources]
-        ok_compile, _, err_comp, _ = run_cmd(compile_cmd, cwd=ROOT_DIR)
-        if not ok_compile:
-            results.append({
-                "suite": "CNN",
-                "name": name,
-                "status": "FAIL",
-                "cycles": None,
-                "time_ms": None,
-                "details": f"Compilation Error: {err_comp}"
-            })
-            print(f"  [FAIL] {name:<30} Compilation failed")
-            continue
-
-        ok_run, out, err_run, elapsed = run_cmd(["vvp", str(vvp_out)], cwd=ROOT_DIR)
-        status = "PASS" if (ok_run and "PASS" in out) else "FAIL"
-        results.append({
-            "suite": "CNN",
-            "name": name,
-            "status": status,
-            "cycles": None,
-            "time_ms": round(elapsed * 1000, 2),
-            "details": "Simulation passed cleanly" if status == "PASS" else err_run
-        })
-        print(f"  [{status}] {name:<30} Verified Cleanly ({elapsed:.2f} s)")
-
+    for label, top, srcs, defs in specs:
+        vvp_out = TEMP_DIR / f"{label}.vvp"
+        compile_if_needed(top, srcs, vvp_out, defs, force=force_rebuild)
+        ok, out, err, elapsed = run_cmd(["vvp", str(vvp_out)])
+        cyc_m = re.search(r"total_cycles=(\d+)", out) or re.search(r"cycles=(\d+)", out)
+        cycles = int(cyc_m.group(1)) if cyc_m else None
+        status = "PASS" if (ok and "PASS" in out and "FATAL" not in out) else "FAIL"
+        results.append({"suite": "CNN", "name": label, "status": status, "cycles": cycles, "time_ms": round(elapsed * 1000, 2), "details": "Simulation passed cleanly" if status == "PASS" else (err or out[-200:])})
+        cyc_str = f"Cycles={cycles}" if cycles is not None else ""
+        print(f"  [{status}] {label:<30} {cyc_str:<16} ({elapsed:.2f} s)")
     return results
 
-def run_soc_suite():
+
+def _run_soc_mnist(soc_vvp: Path, label: str, img_hex: Path, w_hex: Path, b_hex: Path, i_hex: Path, g_hex: Path, exp_class: int, array_n: int):
+    args = [
+        "vvp", str(soc_vvp), "+CMD=1",
+        f"+WEIGHTS_HEX={w_hex}",
+        f"+BIASES_HEX={b_hex}",
+        f"+INSTR_HEX={i_hex}",
+        f"+IMAGE_HEX={img_hex}",
+    ]
+    ok, out, err, elapsed = run_cmd(args)
+    cyc_m = re.search(r"SOC_CYCLES=(\d+)", out)
+    pred_m = re.search(r"SOC_RESULT_DEC=(-?\d+)", out)
+    score_m = re.search(r"SOC_WINNING_SCORE=(-?\d+)", out)
+    cycles = int(cyc_m.group(1)) if cyc_m else None
+    pred = int(pred_m.group(1)) if pred_m else None
+    score = int(score_m.group(1)) if score_m else None
+    golden = load_golden_logits(g_hex, array_n=array_n)
+    hw_logits = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"LOGIT\[(\d+)\]=(-?\d+)", out)}
+    logits_ok = (len(hw_logits) == 10 and all(hw_logits.get(i) == golden[i] for i in range(10)))
+    status_ok = ("SOC_STATUS=PASS" in out) and (pred == exp_class) and logits_ok
+    status = "PASS" if (ok and status_ok) else "FAIL"
+    lstr = "10/10 EXACT" if logits_ok else "MISMATCH"
+    print(f"  [{status}] {label:<34} Pred={str(pred):<2} Score={str(score):<4} Logits={lstr:<11} Cycles={str(cycles):<7} ({elapsed:.2f} s)")
+    return {
+        "suite": "SoC",
+        "name": label,
+        "status": status,
+        "cycles": cycles,
+        "time_ms": round(elapsed * 1000, 2),
+        "details": f"Pred={pred} (exp {exp_class}), Score={score}, Logits={lstr}",
+    }
+
+
+def run_soc_suite(soc_n4_vvp: Path, soc_n8_vvp: Path, adapter_vvp: Path, dma_vvp: Path, ovl_n4_vvp: Path, ovl_n8_vvp: Path):
     results = []
-    print("\n" + "="*80)
-    print("MODE 3: INTEGRATED RISC-V + INT8 CNN SoC VERIFICATION SUITE")
-    print("="*80)
+    print("\n" + "=" * 80)
+    print("MODE 3: INTEGRATED RISC-V + INT8 CNN SoC & DMA OVERLAP SUITE")
+    print("=" * 80)
 
-    print("  [*] Running Test 1: Accelerator MMIO Adapter & Watchdog Test...")
-    ok, out, _, elapsed = run_cmd(["vvp", str(ADAPTER_VVP)], cwd=ROOT_DIR)
-    status = "PASS" if (ok and "PASS" in out) else "FAIL"
-    results.append({
-        "suite": "SoC",
-        "name": "Accelerator MMIO Adapter & Watchdog Verification",
-        "status": status,
-        "cycles": None,
-        "time_ms": round(elapsed * 1000, 2),
-        "details": "Capability reg 0x01040408, timeout watchdog, status reg 0x0C, and back-to-back writes verified"
-    })
-    print(f"  [{status}] tb_accel_adapter                 Capability, Watchdog & Status Reg Verified ({elapsed:.2f} s)")
+    ok, out, err, elapsed = run_cmd(["vvp", str(adapter_vvp)])
+    st = "PASS" if (ok and "PASS" in out) else "FAIL"
+    results.append({"suite": "SoC", "name": "tb_accel_adapter", "status": st, "cycles": None, "time_ms": round(elapsed * 1000, 2), "details": "Capability reg, watchdog timeout abort, W1C status"})
+    print(f"  [{st}] {'tb_accel_adapter':<34} ({elapsed:.2f} s)")
 
-    print("  [*] Running Test 2: Autonomous Streaming DMA Controller Verification...")
-    ok, out, _, elapsed = run_cmd(["vvp", str(DMA_VVP)], cwd=ROOT_DIR)
-    cyc_m = re.search(r"completed in (\d+) clock cycles", out)
-    cycles = int(cyc_m.group(1)) if cyc_m else None
-    status = "PASS" if (ok and "ALL SOC DMA TESTS PASSED CLEANLY" in out) else "FAIL"
-    results.append({
-        "suite": "SoC",
-        "name": "Autonomous Streaming DMA Controller Verification",
-        "status": status,
-        "cycles": cycles,
-        "time_ms": round(elapsed * 1000, 2),
-        "details": "196-word (784-byte) tensor burst transfer unpacked bit-exact into accelerator feature buffer"
-    })
-    print(f"  [{status}] tb_soc_dma                       196-Word Burst to SRAM Cycles={cycles} ({elapsed:.2f} s)")
+    ok, out, err, elapsed = run_cmd(["vvp", str(dma_vvp)])
+    cm = re.search(r"completed in (\d+) clock cycles", out)
+    cyc = int(cm.group(1)) if cm else None
+    st = "PASS" if (ok and "ALL SOC DMA TESTS PASSED CLEANLY" in out) else "FAIL"
+    results.append({"suite": "SoC", "name": "tb_soc_dma (legacy mock)", "status": st, "cycles": cyc, "time_ms": round(elapsed * 1000, 2), "details": f"196-word burst in {cyc} cycles (mock stall=0)"})
+    print(f"  [{st}] {'tb_soc_dma (legacy mock)':<34} Cycles={str(cyc):<7} ({elapsed:.2f} s)")
 
-    print("  [*] Running Test 3: Small Deterministic 3-Layer Workload (Conv -> Pool -> FC)...")
-    ok, out, _, elapsed = run_cmd(["vvp", str(SOC_VVP), "+CMD=2"], cwd=ROOT_DIR)
-    cyc_m = re.search(r"SOC_CYCLES=(\d+)", out)
-    cycles = int(cyc_m.group(1)) if cyc_m else None
-    status = "PASS" if (ok and "0x50084607" in out and "SOC_STATUS=PASS" in out) else "FAIL"
-    results.append({
-        "suite": "SoC",
-        "name": "Deterministic 3-Layer Workload (Conv -> Pool -> FC)",
-        "status": status,
-        "cycles": cycles,
-        "time_ms": round(elapsed * 1000, 2),
-        "details": "Output tensor bytes [7, 70, 8, 80] = 0x50084607 verified"
-    })
-    print(f"  [{status}] Small 3-Layer Test (CMD=2)       Bytes [7, 70, 8, 80] Cycles={cycles} ({elapsed:.2f} s)")
+    for label, vvp_bin in [("tb_dma_overlap N=4", ovl_n4_vvp), ("tb_dma_overlap N=8", ovl_n8_vvp)]:
+        ok, out, err, elapsed = run_cmd(["vvp", str(vvp_bin)])
+        cm = re.search(r"ovl_3=(\d+)", out)
+        om = re.search(r"overlap_cyc=(\d+)", out)
+        cyc = int(cm.group(1)) if cm else None
+        ovl = int(om.group(1)) if om else None
+        st = "PASS" if (ok and "ALL TESTS PASSED" in out and "FATAL" not in out) else "FAIL"
+        results.append({"suite": "SoC", "name": label, "status": st, "cycles": cyc, "time_ms": round(elapsed * 1000, 2), "details": f"3-img overlapped={cyc} cyc, overlap={ovl} cyc"})
+        print(f"  [{st}] {label:<34} Ovl3={str(cyc):<7} Overlap={str(ovl):<6} ({elapsed:.2f} s)")
 
-    print("  [*] Running Test 4: Full MNIST Inference Sample #0 (Ground Truth = 7)...")
-    img0 = VECTORS_DIR / "0" / "input.hex"
-    ok, out, _, elapsed = run_cmd(["vvp", str(SOC_VVP), "+CMD=1", f"+IMAGE_HEX={img0}"], cwd=ROOT_DIR)
-    cyc_m = re.search(r"SOC_CYCLES=(\d+)", out)
-    cycles = int(cyc_m.group(1)) if cyc_m else None
-    golden0 = load_golden_logits(0)
-    hw_logits0 = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"LOGIT\[(\d+)\]=(-?\d+)", out)}
-    logits_match0 = (len(hw_logits0) == 10 and all(hw_logits0.get(i) == golden0[i] for i in range(10)))
-    match = ("SOC_RESULT_DEC=7" in out and "SOC_WINNING_SCORE=47" in out and "SOC_STATUS=PASS" in out and logits_match0)
-    status = "PASS" if (ok and match) else "FAIL"
-    results.append({
-        "suite": "SoC",
-        "name": "Full MNIST Inference Sample #0 (Ground Truth = 7)",
-        "status": status,
-        "cycles": cycles,
-        "time_ms": round(elapsed * 1000, 2),
-        "details": "Predicted digit 7, winning score 47, all 10 logits bit-exact with golden model"
-    })
-    print(f"  [{status}] MNIST Sample #0 (Ground Truth=7)  Predicted=7 Score=47 Logits=10/10 EXACT Cycles={cycles} ({elapsed:.2f} s)")
+    ok, out, err, elapsed = run_cmd(["vvp", str(soc_n4_vvp), "+CMD=2"])
+    cm = re.search(r"SOC_CYCLES=(\d+)", out)
+    cyc = int(cm.group(1)) if cm else None
+    st = "PASS" if (ok and "0x50084607" in out and "SOC_STATUS=PASS" in out) else "FAIL"
+    results.append({"suite": "SoC", "name": "SoC Small 3-Layer (CMD=2, N=4)", "status": st, "cycles": cyc, "time_ms": round(elapsed * 1000, 2), "details": "Output 0x50084607 verified"})
+    print(f"  [{st}] {'SoC Small 3-Layer (CMD=2, N=4)':<34} Cycles={str(cyc):<7} ({elapsed:.2f} s)")
 
-    print("  [*] Running Test 5: Full MNIST Inference Sample #1 (Ground Truth = 2)...")
-    img1 = VECTORS_DIR / "1" / "input.hex"
-    ok, out, _, elapsed = run_cmd(["vvp", str(SOC_VVP), "+CMD=1", f"+IMAGE_HEX={img1}"], cwd=ROOT_DIR)
-    cyc_m = re.search(r"SOC_CYCLES=(\d+)", out)
-    cycles = int(cyc_m.group(1)) if cyc_m else None
-    golden1 = load_golden_logits(1)
-    hw_logits1 = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"LOGIT\[(\d+)\]=(-?\d+)", out)}
-    logits_match1 = (len(hw_logits1) == 10 and all(hw_logits1.get(i) == golden1[i] for i in range(10)))
-    match = ("SOC_RESULT_DEC=2" in out and "SOC_WINNING_SCORE=34" in out and "SOC_STATUS=PASS" in out and logits_match1)
-    status = "PASS" if (ok and match) else "FAIL"
-    results.append({
-        "suite": "SoC",
-        "name": "Full MNIST Inference Sample #1 (Ground Truth = 2)",
-        "status": status,
-        "cycles": cycles,
-        "time_ms": round(elapsed * 1000, 2),
-        "details": "Predicted digit 2, winning score 34, all 10 logits bit-exact with golden model"
-    })
-    print(f"  [{status}] MNIST Sample #1 (Ground Truth=2)  Predicted=2 Score=34 Logits=10/10 EXACT Cycles={cycles} ({elapsed:.2f} s)")
-
+    results.append(_run_soc_mnist(
+        soc_n4_vvp, "SoC Base MNIST #0 (N=4, DMA)",
+        BASE_VECTORS_DIR / "0" / "input.hex", ROOT_DIR / "vectors/smoke/weights.hex",
+        ROOT_DIR / "vectors/smoke/biases.hex", ROOT_DIR / "vectors/smoke/instructions.hex",
+        BASE_VECTORS_DIR / "0" / "golden_layer4.hex", 7, 4,
+    ))
+    results.append(_run_soc_mnist(
+        soc_n4_vvp, "SoC Base MNIST #1 (N=4, DMA)",
+        BASE_VECTORS_DIR / "1" / "input.hex", ROOT_DIR / "vectors/smoke/weights.hex",
+        ROOT_DIR / "vectors/smoke/biases.hex", ROOT_DIR / "vectors/smoke/instructions.hex",
+        BASE_VECTORS_DIR / "1" / "golden_layer4.hex", 2, 4,
+    ))
+    results.append(_run_soc_mnist(
+        soc_n4_vvp, "SoC Upgr MNIST #0 (N=4, DMA)",
+        UPGR_N4_DIR / "samples/0/input.hex", UPGR_N4_DIR / "weights.hex",
+        UPGR_N4_DIR / "biases.hex", UPGR_N4_DIR / "instructions.hex",
+        UPGR_N4_DIR / "samples/0/golden_layer4.hex", 7, 4,
+    ))
+    results.append(_run_soc_mnist(
+        soc_n8_vvp, "SoC Upgr MNIST #0 (N=8, DMA)",
+        UPGR_N8_DIR / "samples/0/input.hex", UPGR_N8_DIR / "weights.hex",
+        UPGR_N8_DIR / "biases.hex", UPGR_N8_DIR / "instructions.hex",
+        UPGR_N8_DIR / "samples/0/golden_layer4.hex", 7, 8,
+    ))
     return results
 
-def main():
-    start_time = time.time()
-    print("""
-================================================================================
-  STANDALONE MASTER HARDWARE REGRESSION SUITE
-  Heterogeneous RISC-V RV32I Processor + INT8 CNN Accelerator SoC
-================================================================================
-""")
-    ensure_binaries()
 
-    res_cpu = run_cpu_suite()
-    res_cnn = run_cnn_suite()
-    res_soc = run_soc_suite()
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rebuild", action="store_true", help="Force recompile all simulation binaries")
+    args = parser.parse_args()
 
-    all_results = res_cpu + res_cnn + res_soc
+    TEMP_DIR.mkdir(exist_ok=True)
+    t0 = time.time()
+    print("=" * 80)
+    print("  MASTER HARDWARE REGRESSION SUITE")
+    print("  Heterogeneous RISC-V RV32I + Scalable 4x4/8x8 INT8 CNN Accelerator SoC")
+    print("=" * 80)
+
+    cpu_vvp = ROOT_DIR / "bin_cpu_interactive.vvp"
+    soc_n4_vvp = ROOT_DIR / "bin_riscv_cnn_soc.vvp"
+    soc_n8_vvp = TEMP_DIR / "bin_riscv_cnn_soc_n8.vvp"
+    adapter_vvp = ROOT_DIR / "bin_accel_adapter.vvp"
+    dma_vvp = ROOT_DIR / "bin_soc_dma.vvp"
+    ovl_n4_vvp = TEMP_DIR / "tb_dma_overlap_n4.vvp"
+    ovl_n8_vvp = TEMP_DIR / "tb_dma_overlap_n8.vvp"
+
+    compile_if_needed("tb_cpu_interactive", CPU_SRCS + [
+        "rtl/memory/ram_sync.sv", "rtl/memory/imem.sv", "rtl/memory/dmem.sv",
+        "rtl/peripherals/host_interface.sv", "rtl/peripherals/timer.sv",
+        "rtl/peripherals/uart_lite.sv", "rtl/interconnect/bus_interconnect.sv",
+        "rtl/soc/cpu_standalone_top.sv", "tb/cpu/tb_cpu_interactive.sv",
+    ], cpu_vvp, force=args.rebuild)
+    compile_if_needed("tb_riscv_cnn_soc", SOC_SRCS + ["tb/integration/tb_riscv_cnn_soc.sv"], soc_n4_vvp, ["-DCNN_ARRAY_N=4"], force=args.rebuild)
+    compile_if_needed("tb_riscv_cnn_soc", SOC_SRCS + ["tb/integration/tb_riscv_cnn_soc.sv"], soc_n8_vvp, ["-DCNN_ARRAY_N=8"], force=args.rebuild)
+    compile_if_needed("tb_accel_adapter", ACCEL_SRCS + ["rtl/accelerator/accel_adapter.sv", "tb/accelerator/tb_accel_adapter.sv"], adapter_vvp, ["-DCNN_ARRAY_N=4"], force=args.rebuild)
+    compile_if_needed("tb_soc_dma", ["rtl/peripherals/soc_dma.sv", "tb/accelerator/tb_soc_dma.sv"], dma_vvp, force=args.rebuild)
+    compile_if_needed("tb_dma_overlap", ACCEL_SRCS + ["rtl/accelerator/accel_adapter.sv", "rtl/peripherals/soc_dma.sv", "tb/integration/tb_dma_overlap.sv"], ovl_n4_vvp, ["-DCNN_ARRAY_N=4"], force=args.rebuild)
+    compile_if_needed("tb_dma_overlap", ACCEL_SRCS + ["rtl/accelerator/accel_adapter.sv", "rtl/peripherals/soc_dma.sv", "tb/integration/tb_dma_overlap.sv"], ovl_n8_vvp, ["-DCNN_ARRAY_N=8"], force=args.rebuild)
+
+    all_results = (
+        run_cpu_suite(cpu_vvp)
+        + run_cnn_suite(args.rebuild)
+        + run_soc_suite(soc_n4_vvp, soc_n8_vvp, adapter_vvp, dma_vvp, ovl_n4_vvp, ovl_n8_vvp)
+    )
+
     total = len(all_results)
     passed = sum(1 for r in all_results if r["status"] == "PASS")
     failed = total - passed
-    wall_time = time.time() - start_time
+    wall = time.time() - t0
 
     data = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "total_tests": total,
         "passed": passed,
         "failed": failed,
-        "pass_rate_pct": round((passed / total) * 100, 2) if total > 0 else 0,
-        "total_wall_time_s": round(wall_time, 2),
-        "tests": all_results
+        "pass_rate_pct": round((passed / total) * 100, 2) if total else 0.0,
+        "total_wall_time_s": round(wall, 2),
+        "tests": all_results,
     }
-
-    json_path = ROOT_DIR / "regression_results.json"
-    with open(json_path, "w", encoding="utf-8") as f:
+    with open(ROOT_DIR / "regression_results.json", "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
-    print("\n" + "="*80)
-    print("MASTER REGRESSION SUMMARY")
-    print("="*80)
-    print(f"Total Tests Run: {total}")
-    print(f"Passed:         {passed}")
-    print(f"Failed:         {failed}")
-    print(f"Wall Clock:     {wall_time:.2f} s")
-    print("="*80 + "\n")
-
+    print("\n" + "=" * 80)
+    print(f"MASTER REGRESSION SUMMARY: {passed}/{total} PASS ({failed} FAIL) in {wall:.2f} s")
+    print("=" * 80)
     sys.exit(0 if failed == 0 else 1)
+
 
 if __name__ == "__main__":
     main()

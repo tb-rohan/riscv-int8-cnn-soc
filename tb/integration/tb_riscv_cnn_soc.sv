@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-module tb_riscv_cnn_soc;
+module tb_riscv_cnn_soc import cnn_pkg::*; ();
 
   logic clk = 0;
   logic rst_n = 0;
@@ -67,11 +67,13 @@ module tb_riscv_cnn_soc;
   string  instr_hex_file;
   string  vcd_file;
 
-  logic [31:0]  batch_weights [0:1391];
-  logic [127:0] batch_biases [0:6];
-  logic [127:0] batch_instructions [0:5];
-  logic [31:0]  image_words [0:783];
-  integer w_idx, b_idx, i;
+  localparam int MAX_W_WORDS = 1392;
+  localparam int N8_W_WORDS  = 928;
+  logic [ACT_W-1:0]  batch_weights [0:MAX_W_WORDS-1];
+  logic [BIAS_W-1:0] batch_biases [0:6];
+  logic [127:0]      batch_instructions [0:5];
+  logic [ACT_W-1:0]  image_words [0:783];
+  integer w_idx, b_idx, i, w_count, b_count;
 
   initial begin
     timeout_val = 500000;
@@ -91,33 +93,47 @@ module tb_riscv_cnn_soc;
     rst_n = 1;
     repeat (10) @(posedge clk);
 
-    for (i = 0; i < 4096; i = i + 1) begin
-      dut.u_accel.memory.weights[i] = 0;
-      dut.u_accel.memory.feature_a[i] = 0;
-      dut.u_accel.memory.feature_b[i] = 0;
+    for (i = 0; i < MEM_WORDS; i = i + 1) begin
+      dut.u_accel.memory.weights[i] = '0;
+      dut.u_accel.memory.feature_a[i] = '0;
+      dut.u_accel.memory.feature_b[i] = '0;
+      dut.u_accel.memory.feature_c[i] = '0;
     end
-    for (i = 0; i < 256; i = i + 1)
-      dut.u_accel.memory.biases[i] = 0;
+    for (i = 0; i < BIAS_DEPTH; i = i + 1)
+      dut.u_accel.memory.biases[i] = '0;
     for (i = 0; i < 64; i = i + 1)
-      dut.u_accel.control.instruction_mem[i] = 0;
+      dut.u_accel.control.instruction_mem[i] = '0;
 
     if (cmd_val == 1) begin
-      weights_hex_file = "../INT8/vectors/smoke/weights.hex";
-      biases_hex_file  = "../INT8/vectors/smoke/biases.hex";
-      instr_hex_file   = "../INT8/vectors/smoke/instructions.hex";
+      if (N == 8) begin
+        weights_hex_file = "vectors/upgraded/n8/weights.hex";
+        biases_hex_file  = "vectors/upgraded/n8/biases.hex";
+        instr_hex_file   = "vectors/upgraded/n8/instructions.hex";
+        w_count = N8_W_WORDS;
+        b_count = 4;
+      end else begin
+        weights_hex_file = "vectors/smoke/weights.hex";
+        biases_hex_file  = "vectors/smoke/biases.hex";
+        instr_hex_file   = "vectors/smoke/instructions.hex";
+        w_count = MAX_W_WORDS;
+        b_count = 7;
+      end
       if ($value$plusargs("WEIGHTS_HEX=%s", weights_hex_file)) begin end
       if ($value$plusargs("BIASES_HEX=%s", biases_hex_file)) begin end
       if ($value$plusargs("INSTR_HEX=%s", instr_hex_file)) begin end
 
-      $readmemh(weights_hex_file, batch_weights);
-      $readmemh(biases_hex_file, batch_biases);
-      $readmemh(instr_hex_file, batch_instructions);
+      for (w_idx = 0; w_idx < MAX_W_WORDS; w_idx = w_idx + 1) batch_weights[w_idx] = '0;
+      for (b_idx = 0; b_idx < 7; b_idx = b_idx + 1) batch_biases[b_idx] = '0;
 
-      for (w_idx = 0; w_idx < 1392; w_idx = w_idx + 1) begin
+      $readmemh(weights_hex_file, batch_weights, 0, w_count - 1);
+      $readmemh(biases_hex_file, batch_biases, 0, b_count - 1);
+      $readmemh(instr_hex_file, batch_instructions, 0, 5);
+
+      for (w_idx = 0; w_idx < w_count; w_idx = w_idx + 1) begin
         dut.u_accel.memory.weights[w_idx] = batch_weights[w_idx];
       end
 
-      for (b_idx = 0; b_idx < 7; b_idx = b_idx + 1) begin
+      for (b_idx = 0; b_idx < b_count; b_idx = b_idx + 1) begin
         dut.u_accel.memory.biases[b_idx] = batch_biases[b_idx];
       end
 
@@ -130,9 +146,16 @@ module tb_riscv_cnn_soc;
       end
 
       if ($value$plusargs("IMAGE_HEX=%s", image_hex_file)) begin
-        $readmemh(image_hex_file, image_words);
-        for (i = 0; i < 784; i = i + 1) begin
-          dut.u_dmem.u_ram.mem[((16'h5000 & 16'h3FFF) >> 2) + i] = image_words[i];
+        $readmemh(image_hex_file, image_words, 0, 783);
+        if (N == 8) begin
+          for (i = 0; i < 784; i = i + 1) begin
+            dut.u_dmem.u_ram.mem[((16'h5000 & 16'h3FFF) >> 2) + 2*i]     = image_words[i][31:0];
+            dut.u_dmem.u_ram.mem[((16'h5000 & 16'h3FFF) >> 2) + 2*i + 1] = image_words[i][63:32];
+          end
+        end else begin
+          for (i = 0; i < 784; i = i + 1) begin
+            dut.u_dmem.u_ram.mem[((16'h5000 & 16'h3FFF) >> 2) + i] = image_words[i][31:0];
+          end
         end
       end
     end
@@ -179,6 +202,11 @@ module tb_riscv_cnn_soc;
       for (i = 0; i < 10; i = i + 1) begin
         $display("LOGIT[%0d]=%0d", i, $signed(dut.u_dmem.u_ram.mem[((16'h7000 & 16'h3FFF) >> 2) + i]));
       end
+      $display("PERF_EXEC=%0d PERF_MAC=%0d PERF_IDLE=%0d PERF_POOL=%0d PERF_MEM_STALL=%0d PERF_DMA_ACTIVE=%0d PERF_DMA_STALL=%0d PERF_OVERLAP=%0d",
+               dut.u_accel.perf_mon.cnt_exec_cycles, dut.u_accel.perf_mon.cnt_mac_active,
+               dut.u_accel.perf_mon.cnt_pe_idle, dut.u_accel.perf_mon.cnt_pool_active,
+               dut.u_accel.perf_mon.cnt_mem_stall, dut.u_accel.perf_mon.cnt_dma_active,
+               dut.u_accel.perf_mon.cnt_dma_stall, dut.u_accel.perf_mon.cnt_overlap_cycles);
     end
 
     repeat (10) @(posedge clk);

@@ -117,7 +117,26 @@
     - `N=4`: `exec=430,672`, `mac=171,696` (**39.87%** active ratio), `idle=258,976`, `pool=15,680`, `mem_stall=243,296`, `dma_active=19,711`, `dma_stall=9,487`, `overlap=2,355`, `infers=8`.
     - `N=8`: `exec=227,832`, `mac=71,344` (**31.31%** active ratio), `idle=156,488`, `pool=7,840`, `mem_stall=148,648`, `dma_active=39,311`, `dma_stall=18,895`, `overlap=4,707`, `infers=8`.
     - Conservation invariants `exec == mac + idle` and `idle == pool + mem_stall` hold exactly for both `N=4` and `N=8`.
-- **Local Commit Hash:** Recorded as the commit containing this GS-04 entry (`git log -1`).
+- **Local Commit Hash:** `8c119f4`
+
+### GS-05 — Model-to-RTL Integration & End-to-End Bit-Accurate SoC Verification Completed
+- **Date:** 2026-12-21
+- **Critical Pre-Existing Bug Found & Fixed:** `soc_dma.sv` decoded `s_addr[5:2]` instead of `s_addr[3:2]`, causing all CPU writes to `0x8000_0060..0x8000_006C` to map to indices `8..11` (ignored!) inside the real SoC. Caught instantly by our hardware `PERF_DMA_ACTIVE=0` telemetry; fixed via `{2'b00, s_addr[3:2]}` (compatible with both base-relative offsets and SoC MMIO addresses).
+- **Files Created / Modified:**
+  - `rtl/peripherals/soc_dma.sv` (fixed `s_reg_idx` address decode bug)
+  - `software/asm/soc_cnn_inference.s` & reassembled `software/asm/soc_cnn_inference.hex` (233 instructions; dynamically reads `N` from `ACCEL_VERSION[23:16]`, clears/enables accel perf counters, launches autonomous direct 32-bit staging DMA `0x59`, launches compute with `USE_STAGED=1` `0x05`)
+  - `tb/integration/tb_riscv_cnn_soc.sv` (fixed broken `../INT8/vectors/smoke/...` default paths, added `cnn_pkg` parameterization for `N=4`/`N=8`, zeros `feature_c`, unpacks 64-bit `N=8` input images to DMEM, prints live `PERF_*` counters)
+  - `run_all.py` (auto-rebuilds stale `.vvp` binaries, removes hardcoded summary strings, integrates `tb_directed_arith`, `tb_repeated_inference`, `tb_accel_perf_mon`, `tb_scalable_array N=4/N=8`, `tb_scalable_cnn N=4/N=8`, `tb_dma_overlap N=4/N=8`, and upgraded SoC `N=4`/`N=8` -> **91 tests**)
+  - `scripts/run_all_regressions.py` (fixed broken `ROOT_DIR`; now thin wrapper calling `run_all.py`)
+  - `scripts/run_mnist_benchmark.py` (removed hardcoded `"100.0%"`, added `--model {baseline,upgraded}` and `--array-n {4,8}`, passes explicit hex paths)
+  - `regression_results.json` (updated from actual 91/91 run)
+- **Measured End-to-End Verification Results:**
+  - Master regression (`python run_all.py`): **91 / 91 PASS (0 FAIL)** in **157.58 s** (CPU 67/67, CNN 15/15, SoC 9/9).
+  - Baseline `N=4` 10-sample SoC benchmark (`vectors/mnist_rtl_subset/`): **10/10 (100.0%) bit-exact logits (100/100)**, 10/10 labels, **55,034 avg cycles** (**785 DMA cycles**, down from 80,874 baseline = **1.47× faster** / -31.95%).
+  - Upgraded `N=4` 10-sample SoC benchmark (`vectors/upgraded/n4/`): **10/10 (100.0%) bit-exact logits (100/100)**, 9/10 subset labels (sample #18: 3→2; full 10k test = **98.67%**), **55,034 avg cycles** (**1,817.1 inf/s @ 100 MHz**).
+  - Upgraded `N=8` 10-sample SoC benchmark (`vectors/upgraded/n8/`): **10/10 (100.0%) bit-exact logits (100/100)**, 9/10 subset labels, **30,458 avg cycles** (**1,569 DMA cycles**, **28,479 accel cycles**, **3,283.2 inf/s @ 100 MHz** = **2.66× faster** than 80,874 baseline / **-62.34%** latency).
+  - Note: Upgraded `N=4` and `N=8` produced identical integer logits on all 100/100 class scores (`max diff = 0`).
+- **Local Commit Hash:** Recorded as the commit containing this GS-05 entry (`git log -1`).
 
 ---
 
