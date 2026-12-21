@@ -398,6 +398,8 @@ module riscv_cnn_soc_top #(
     .dma_stream_addr (dma_stream_addr),
     .dma_stream_wdata(dma_stream_wdata),
     .dma_stream_last (dma_stream_last),
+    .dma_busy_in     (dma_busy),
+    .dma_stall_in    (dma_stall_out),
     .dma_stage_ready (dma_stage_ready),
     .irq             (accel_irq)
   );

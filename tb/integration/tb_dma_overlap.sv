@@ -159,6 +159,8 @@ module tb_dma_overlap import cnn_pkg::*; ();
     .dma_stream_addr (dma_stream_addr),
     .dma_stream_wdata(dma_stream_wdata),
     .dma_stream_last (dma_stream_last),
+    .dma_busy_in     (dma_busy),
+    .dma_stall_in    (dma_stall_out),
     .dma_stage_ready (stage_ready),
     .irq             (accel_irq)
   );
@@ -461,6 +463,33 @@ module tb_dma_overlap import cnn_pkg::*; ();
     do accel_rd(8'h04, st); while (!st[1]);
     verify_logits(1, "BP1");
     $display("[PASS] N=%0d TEST 5: Stage-full backpressure & zero-overwrite verified", N);
+
+    // -------------------------------------------------------------------------
+    // TEST 6: Hardware Performance Monitor MMIO Readback & Conservation Checks
+    // -------------------------------------------------------------------------
+    begin : perf_check_blk
+      logic [31:0] p_ctrl, p_exec, p_mac, p_idle, p_dstall, p_mstall, p_pool, p_ovl, p_inf, p_dma;
+      accel_rd(8'h40, p_ctrl);
+      accel_rd(8'h44, p_exec);
+      accel_rd(8'h48, p_mac);
+      accel_rd(8'h4C, p_idle);
+      accel_rd(8'h50, p_dstall);
+      accel_rd(8'h54, p_mstall);
+      accel_rd(8'h58, p_pool);
+      accel_rd(8'h5C, p_ovl);
+      accel_rd(8'h60, p_inf);
+      accel_rd(8'h64, p_dma);
+      if (p_exec !== (p_mac + p_idle))
+        $fatal(1, "PERF invariant fail: exec=%0d != mac(%0d)+idle(%0d)", p_exec, p_mac, p_idle);
+      if (p_idle !== (p_pool + p_mstall))
+        $fatal(1, "PERF invariant fail: idle=%0d != pool(%0d)+mem_stall(%0d)", p_idle, p_pool, p_mstall);
+      if (p_inf != 8)
+        $fatal(1, "PERF infer_count mismatch: got %0d exp 8", p_inf);
+      if (p_ovl == 0 || p_dstall == 0)
+        $fatal(1, "PERF overlap/dma_stall expected >0, got ovl=%0d dstall=%0d", p_ovl, p_dstall);
+      $display("[PASS] N=%0d TEST 6 (HW PERF MON): exec=%0d mac=%0d (util=%.2f%%) idle=%0d pool=%0d mem_stall=%0d dma_active=%0d dma_stall=%0d overlap=%0d infers=%0d",
+               N, p_exec, p_mac, (100.0 * p_mac) / p_exec, p_idle, p_pool, p_mstall, p_dma, p_dstall, p_ovl, p_inf);
+    end
 
     $display("PASS: tb_dma_overlap N=%0d ALL TESTS PASSED (legacy_dma=%0d, seq_3=%0d, ovl_3=%0d, overlap_cyc=%0d)",
              N, leg_dma_cycles, seq_total, ovl_total, ovl_overlap);

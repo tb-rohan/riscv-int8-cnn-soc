@@ -101,6 +101,8 @@ module tb_accel_adapter;
     .dma_stream_addr (14'd0),
     .dma_stream_wdata(32'd0),
     .dma_stream_last (1'b0),
+    .dma_busy_in     (1'b0),
+    .dma_stall_in    (1'b0),
     .dma_stage_ready (),
     .irq           (accel_irq)
   );

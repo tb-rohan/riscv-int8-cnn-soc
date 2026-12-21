@@ -98,7 +98,26 @@
   - `tb_dma_overlap` (`N=4`): **ALL 5 TESTS PASS** — `WR_SEL=2'b00` & `ERR` pass; legacy byte-DMA w/ real `accel_adapter` stalls = **13,333 cyc** (784 words); fast direct staging DMA = **785 cyc/img** (17.0× faster); 3-image sequential = **164,294 cyc** (`overlap=0`); 3-image overlapped = **162,694 cyc** (**`overlap=1,570` cyc = 100.0% of steady-state DMA hidden**, `dma_wait=0`, saved **1,600 cyc**, compute util **99.27%**); stage-full backpressure & zero-overwrite **PASS**.
   - `tb_dma_overlap` (`N=8`): **ALL 5 TESTS PASS** — legacy byte-DMA w/ real adapter stalls = **26,661 cyc** (1,568 words); fast staging DMA = **1,569 cyc/img** (17.0× faster); 3-image sequential = **90,581 cyc** (`overlap=0`); 3-image overlapped = **87,413 cyc** (**`overlap=3,138` cyc = 100.0% of steady-state DMA hidden**, `dma_wait=0`, saved **3,168 cyc**, compute util **97.74%**); stage-full backpressure & zero-overwrite **PASS**.
   - Legacy regressions: `tb_soc_dma` **PASS** (982 cyc mock), `tb_accel_adapter` **PASS**, `tb_ctrl_unit` **PASS**, `tb_top` **PASS**.
-- **Local Commit Hash:** Recorded as the commit containing this GS-03 entry (`git log -1`).
+- **Local Commit Hash:** `905d16e`
+
+### GS-04 — Accelerator-Specific Hardware Performance Monitoring Completed
+- **Date:** 2026-12-21
+- **Files Created / Modified:**
+  - `rtl/accelerator/accel_perf_mon.sv` (new 32-bit saturating HPMU with sticky overflow flags in `PERF_CTRL[15:8]`, `EN`/`CLR`/`AUTO_CLR_ON_START`, and strictly partitioned non-overlapping counters: `exec_cycles == mac_active + pe_idle` and `pe_idle == pool_active + mem_stall`, plus `dma_active`, `dma_stall`, `overlap_cycles`, and `infer_count`)
+  - `rtl/accelerator/accel_top.sv` (mapped `PERF_CTRL..PERF_DMA_ACTIVE` at free offsets `0x40..0x64` inside `0x8000_1000..0x8000_10FF`)
+  - `rtl/accelerator/accel_adapter.sv` (fixed GS-00 audit bug: `ADAPTER_STATUS[1]` `busy` now reflects `state != ST_IDLE` instead of hardcoded `1'b0`)
+  - `rtl/soc/riscv_cnn_soc_top.sv` (wired `dma_busy_in` and `dma_stall_in` from `soc_dma` into `accel_top`)
+  - `tb/accelerator/tb_accel_perf_mon.sv` (7-test unit suite: reset, exact event counts, conservation invariants, disable freeze, `AUTO_CLR_ON_START`, multi-inference count, saturation + sticky overflow, manual `CLR`)
+  - `tb/integration/tb_dma_overlap.sv` (added Test 6 reading all 10 live `PERF_*` registers via AXI4-Lite and asserting invariants across 8 real CNN inferences)
+  - Updated port tie-offs in `tb_accel_adapter.sv`, `tb_full_cnn.sv`, `tb_top.sv`, `tb_repeated_inference.sv`, `tb_scalable_cnn.sv`
+- **Measured Results:**
+  - `tb_accel_perf_mon`: **ALL 7 TESTS PASS**.
+  - `tb_accel_adapter`: **PASS**.
+  - `tb_dma_overlap` Test 6 live MMIO readback (8 inferences + DMAs):
+    - `N=4`: `exec=430,672`, `mac=171,696` (**39.87%** active ratio), `idle=258,976`, `pool=15,680`, `mem_stall=243,296`, `dma_active=19,711`, `dma_stall=9,487`, `overlap=2,355`, `infers=8`.
+    - `N=8`: `exec=227,832`, `mac=71,344` (**31.31%** active ratio), `idle=156,488`, `pool=7,840`, `mem_stall=148,648`, `dma_active=39,311`, `dma_stall=18,895`, `overlap=4,707`, `infers=8`.
+    - Conservation invariants `exec == mac + idle` and `idle == pool + mem_stall` hold exactly for both `N=4` and `N=8`.
+- **Local Commit Hash:** Recorded as the commit containing this GS-04 entry (`git log -1`).
 
 ---
 
