@@ -36,3 +36,6 @@ Thumbs.db
 *~
 .vscode/
 .idea/
+
+# Downloaded ML datasets (reproducible via ml/train.py)
+ml/data/

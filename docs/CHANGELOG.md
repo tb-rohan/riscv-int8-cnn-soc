@@ -42,7 +42,28 @@
   9. `README.md` contains conflicting DMA cycle claims (`~400` / `~67x` vs `982` / `~17x`) and test counts (`79` vs `80`); baseline FP32 (~98.2%) and INT8 (~97.6%) accuracy claims cannot yet be independently reproduced until Task 1 training & Task 2 golden model are built.
   10. `tb_riscv_cnn_soc.sv` backdoor-loads weights, biases, and instructions directly into `dut.u_accel.*`.
 - **Known Blockers:** No physical Nexys A7-100T FPGA board is attached (physical board validation will remain pending). Baseline commit `e7041b2` has `regression_results.json` unchanged after `git checkout -- regression_results.json`.
-- **Local Commit Hash:** Recorded as the commit containing this GS-00 entry (`git log -1`).
+- **Local Commit Hash:** `6031b6b`
+
+### GS-01 — Robust AI Model Training, Evaluation & Dual (`N=4` / `N=8`) Export Completed
+- **Date:** 2026-12-21
+- **Files Created / Modified:**
+  - `.gitignore` (ignore `ml/data/`)
+  - `ml/golden_model.py` (bit-accurate Python golden reference matching `pe_array.sv`/`mem_ctrl.sv`/`post_proc.sv` for `N=4` and `N=8`; verified 11/11 baseline vector sets + 10/10 upgraded `N=4` & `N=8` sets bit-exact across all 5 layers)
+  - `ml/model.py` (hardware-compatible `CompactCNN` with training-only foldable BatchNorm + Dropout and STE `CompactCNNQAT`)
+  - `ml/datasets.py` (leak-free 54k/6k/10k MNIST split seed 42, USPS OOD loader formatted to 28×28, vectorized label-preserving batch augmentation, 11 deterministic corruptions)
+  - `ml/quantize_export.py` (symmetric INT8 PTQ calibration, optimal uint16/uint5 `quant_mult`/`quant_shift` selection, dual `N=4`/`N=8` RTL vector export, sklearn metrics)
+  - `ml/train.py` (reproducible end-to-end training + QAT + evaluation CLI)
+  - `ml/artifacts/compact_cnn_best.pt`, `ml/artifacts/training_report.json`
+  - `vectors/upgraded/n4/` and `vectors/upgraded/n8/` (shared weights/biases/instructions + 10 canonical samples with per-layer goldens)
+- **Measured Results (Full 10,000-image MNIST Test Set, 11 Corruptions, 2,007-image USPS OOD):**
+  - Network topology unchanged (`Conv 1->8 3x3`, `Pool 2x2`, `Conv 8->8 3x3`, `Pool 2x2`, `FC 392->10`; BN folded into Conv weights/biases, zero unsupported ops).
+  - Selected checkpoint: `QAT_6ep_pct_99.9` (`quant_mults = [63918, 44320, 41710]`, `quant_shifts = [24, 23, 24]`).
+  - Clean MNIST test: Baseline INT8 **96.44%** → Upgraded FP32 **98.67%** → Upgraded INT8 (`N=4` & `N=8`) **98.67%** (**+2.23 pp**, **0.00 pp** quant drop; macro P/R/F1 = 0.9866 / 0.9867 / 0.9866).
+  - MNIST val (6,000): **95.87%** → **98.62%** (+2.75 pp).
+  - Mean across 11 corruptions: **89.60%** → **97.51%** (+7.91 pp), including `translate_pm3px` **65.16% → 96.79% (+31.63 pp)**, `brightness_p02` **86.23% → 98.13% (+11.90 pp)**, `gaussian_noise_025` **87.83% → 97.43% (+9.60 pp)**, `salt_pepper_005` **90.28% → 98.09% (+7.81 pp)**, `occlusion_6x6` **87.55% → 93.01% (+5.46 pp)**.
+  - USPS OOD test (never seen in training): **80.72%** → **95.37%** (+14.65 pp).
+- **Note / Limitation:** On the fixed 10-sample legacy RTL subset (`0,1,2,3,4,7,8,11,18,61`), sample `18` (`label=3`) is predicted `2` (logit `11` vs `9`), giving 9/10 on that small subset despite +2.23 pp improvement across all 10,000 test images (both `N=4` and `N=8` produce identical logits for all 10 samples). EMNIST Digits was not downloaded due to CPU-only / 560 MB size constraints; USPS OOD + 11 deterministic corruptions cover generalization and robustness.
+- **Local Commit Hash:** Recorded as the commit containing this GS-01 entry (`git log -1`).
 
 ---
 
