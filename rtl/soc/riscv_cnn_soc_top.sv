@@ -323,7 +323,9 @@ module riscv_cnn_soc_top #(
     end
   end
 
-  accel_adapter u_adapter (
+  accel_adapter #(
+    .ADAPTER_VERSION(cnn_pkg::CAP_ID)
+  ) u_adapter (
     .clk           (clk),
     .rst_n         (rst_n),
     .req           (adapter_req),

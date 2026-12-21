@@ -63,7 +63,25 @@
   - Mean across 11 corruptions: **89.60%** → **97.51%** (+7.91 pp), including `translate_pm3px` **65.16% → 96.79% (+31.63 pp)**, `brightness_p02` **86.23% → 98.13% (+11.90 pp)**, `gaussian_noise_025` **87.83% → 97.43% (+9.60 pp)**, `salt_pepper_005` **90.28% → 98.09% (+7.81 pp)**, `occlusion_6x6` **87.55% → 93.01% (+5.46 pp)**.
   - USPS OOD test (never seen in training): **80.72%** → **95.37%** (+14.65 pp).
 - **Note / Limitation:** On the fixed 10-sample legacy RTL subset (`0,1,2,3,4,7,8,11,18,61`), sample `18` (`label=3`) is predicted `2` (logit `11` vs `9`), giving 9/10 on that small subset despite +2.23 pp improvement across all 10,000 test images (both `N=4` and `N=8` produce identical logits for all 10 samples). EMNIST Digits was not downloaded due to CPU-only / 560 MB size constraints; USPS OOD + 11 deterministic corruptions cover generalization and robustness.
-- **Local Commit Hash:** Recorded as the commit containing this GS-01 entry (`git log -1`).
+- **Local Commit Hash:** `96608e9`
+
+### GS-02 — Scalable `4×4` / `8×8` Systolic Architecture Completed
+- **Date:** 2026-12-21
+- **Files Created / Modified:**
+  - `rtl/accelerator/cnn_pkg.sv` (added `CNN_ARRAY_N` define defaulting to `4`, derived `N_W`, `ACT_W`, `BIAS_W`, `WORD_BYTES`, `BYTE_OFF_W`, `MEM_BYTES=16384`, `MEM_WORDS`, `WORD_ADDR_W`, `BIAS_MEM_BYTES=4096`, `BIAS_BYTES`, `BIAS_BYTE_W`, `BIAS_DEPTH`, `DRAIN_WAIT = 2*N + 5`, and dynamic `CAP_ID = 0x0100_0008 | (N<<16) | (N<<8)`)
+  - `rtl/accelerator/mem_ctrl.sv` (parameterized all arrays/widths/byte-enables/`load_count`/`drain_count`/`zero_scan_addr`/`res_rd_data` for arbitrary power-of-2 `N`; added `(* ram_style = "block" *)` on `weights` and moved `weight_read_q` into the dedicated synchronous RAM block without async reset for clean BRAM inference)
+  - `rtl/accelerator/accel_top.sv` (capability register `0x08` now returns `CAP_ID`)
+  - `rtl/soc/riscv_cnn_soc_top.sv` (passes `.ADAPTER_VERSION(cnn_pkg::CAP_ID)` to `accel_adapter`)
+  - `tb/accel_unit/tb_scalable_array.sv` (parameterized `N=4`/`N=8` systolic testbench: exact latency, signed boundaries, partial tiles, 50 randomized tiles, mid-operation reset recovery)
+  - `tb/accel_unit/tb_scalable_cnn.sv` (parameterized `N=4`/`N=8` full 5-layer CNN golden-verified benchmark)
+- **Verification Results:**
+  - `tb_scalable_array` (`N=4`): **PASS** (exact latency = **7** cycles, max col sum = 65,536, partial tiles `1/3/5/16`, 50 random tiles / 427 checks, mid-op reset recovery).
+  - `tb_scalable_array` (`N=8`): **PASS** (exact latency = **15** cycles, max col sum = 131,072, partial tiles `1/3/5/16`, 50 random tiles / 460 checks, mid-op reset recovery).
+  - `tb_scalable_cnn` (`N=4`, `CAP_ID=0x01040408`, upgraded sample #0): **PASS**, 5/5 layers bit-exact, **53,836 cycles** (`L0=29,017`, `L1=2,360`, `L2=15,956`, `L3=596`, `L4=5,888`).
+  - `tb_scalable_cnn` (`N=8`, `CAP_ID=0x01080808`, upgraded samples #0 & #1): **PASS**, 5/5 layers bit-exact, **28,481 cycles** (`L0=18,433`, `L1=1,184`, `L2=5,399`, `L3=302`, `L4=3,144`) — **1.89× end-to-end speedup** (`L2=2.96×`, `L1=1.99×`, `L3=1.97×`, `L4=1.87×`, `L0=1.57×`; bounded by `CHECK_ZERO` 784 cyc, `LOAD_W`, and `DRAIN_WAIT` 13→21 cyc).
+  - Legacy `N=4` regression: `tb_mem_ctrl_random` **PASS**, `tb_mem_ctrl_zero_scan` **PASS**, `tb_full_cnn` **PASS** (53,836 cycles — zero regression).
+  - Verilator `5.050` lint (`-Wall`) for `N=4` and `N=8`: zero syntax/latch/logic errors (style warnings `GENUNNAMED`/`WIDTHEXPAND`/`WIDTHTRUNC` from legacy RTL noted).
+- **Local Commit Hash:** Recorded as the commit containing this GS-02 entry (`git log -1`).
 
 ---
 

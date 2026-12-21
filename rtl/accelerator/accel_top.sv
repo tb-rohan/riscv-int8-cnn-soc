@@ -183,7 +183,7 @@ module accel_top import cnn_pkg::*; (
         case (s_axil_araddr)
           8'h00: s_axil_rdata <= ctrl_reg;
           8'h04: s_axil_rdata <= {29'b0, err, done, busy};
-          8'h08: s_axil_rdata <= 32'h01040408;
+          8'h08: s_axil_rdata <= CAP_ID;
           8'h10: s_axil_rdata <= {18'b0, dma_addr};
           8'h18: s_axil_rdata <= {18'b0, result_addr};
           8'h1c: s_axil_rdata <= {24'b0, res_rd_data};
