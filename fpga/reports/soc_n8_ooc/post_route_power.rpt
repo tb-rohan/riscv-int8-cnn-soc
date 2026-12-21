@@ -1,7 +1,7 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 -------------------------------------------------------------------------------------------------------------------------------------------------
 | Tool Version     : Vivado v.2026.1 (win64) Build 6511674 Tue Jun 16 11:02:23 MDT 2026
-| Date             : Tue Dec 22 01:35:15 2026
+| Date             : Tue Dec 22 02:45:12 2026
 | Host             : FLEX-5 running 64-bit major release  (build 9200)
 | Command          : report_power -file fpga/reports/soc_n8_ooc/post_route_power.rpt
 | Design           : riscv_cnn_soc_top
@@ -30,14 +30,14 @@ Table of Contents
 ----------
 
 +--------------------------+--------------+
-| Total On-Chip Power (W)  | 0.340        |
+| Total On-Chip Power (W)  | 0.301        |
 | Design Power Budget (W)  | Unspecified* |
 | Power Budget Margin (W)  | NA           |
-| Dynamic (W)              | 0.254        |
+| Dynamic (W)              | 0.216        |
 | Device Static (W)        | 0.085        |
 | Effective TJA (C/W)      | 4.6          |
-| Max Ambient (C)          | 83.4         |
-| Junction Temperature (C) | 26.6         |
+| Max Ambient (C)          | 83.6         |
+| Junction Temperature (C) | 26.4         |
 | Confidence Level         | Medium       |
 | Setting File             | ---          |
 | Simulation Activity File | ---          |
@@ -52,20 +52,20 @@ Table of Contents
 +--------------------------+-----------+----------+-----------+-----------------+
 | On-Chip                  | Power (W) | Used     | Available | Utilization (%) |
 +--------------------------+-----------+----------+-----------+-----------------+
-| Clocks                   |     0.042 |        3 |       --- |             --- |
-| Slice Logic              |     0.052 |    44337 |       --- |             --- |
-|   LUT as Logic           |     0.040 |    11175 |     63400 |           17.63 |
-|   LUT as Distributed RAM |     0.008 |     7168 |     19000 |           37.73 |
-|   F7/F8 Muxes            |     0.002 |     6110 |     63400 |            9.64 |
-|   CARRY4                 |     0.001 |      716 |     15850 |            4.52 |
-|   Register               |    <0.001 |    16925 |    126800 |           13.35 |
+| Clocks                   |     0.037 |        3 |       --- |             --- |
+| Slice Logic              |     0.044 |    44040 |       --- |             --- |
+|   LUT as Logic           |     0.033 |    11007 |     63400 |           17.36 |
+|   LUT as Distributed RAM |     0.007 |     7168 |     19000 |           37.73 |
+|   F7/F8 Muxes            |     0.002 |     6078 |     63400 |            9.59 |
+|   CARRY4                 |     0.001 |      710 |     15850 |            4.48 |
+|   Register               |    <0.001 |    16890 |    126800 |           13.32 |
 |   LUT as Shift Register  |    <0.001 |      167 |     19000 |            0.88 |
-|   Others                 |     0.000 |      222 |       --- |             --- |
-| Signals                  |     0.108 |    29600 |       --- |             --- |
-| Block RAM                |     0.041 |       16 |       135 |           11.85 |
-| DSPs                     |     0.011 |       88 |       240 |           36.67 |
+|   Others                 |     0.000 |      223 |       --- |             --- |
+| Signals                  |     0.091 |    29590 |       --- |             --- |
+| Block RAM                |     0.037 |       16 |       135 |           11.85 |
+| DSPs                     |     0.008 |       89 |       240 |           37.08 |
 | Static Power             |     0.085 |          |           |                 |
-| Total                    |     0.340 |          |           |                 |
+| Total                    |     0.301 |          |           |                 |
 +--------------------------+-----------+----------+-----------+-----------------+
 
 
@@ -75,7 +75,7 @@ Table of Contents
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
 | Source    | Voltage (V) | Total (A) | Dynamic (A) | Static (A) | Powerup (A) | Budget (A)  | Margin (A) |
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
-| Vccint    |       1.000 |     0.267 |       0.251 |      0.016 |       NA    | Unspecified | NA         |
+| Vccint    |       1.000 |     0.229 |       0.213 |      0.016 |       NA    | Unspecified | NA         |
 | Vccaux    |       1.800 |     0.018 |       0.000 |      0.018 |       NA    | Unspecified | NA         |
 | Vcco33    |       3.300 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vcco25    |       2.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
@@ -131,7 +131,7 @@ Table of Contents
 +-------+--------+-----------------+
 | Clock | Domain | Constraint (ns) |
 +-------+--------+-----------------+
-| clk   | clk    |            10.0 |
+| clk   | clk    |            11.1 |
 +-------+--------+-----------------+
 
 
@@ -141,30 +141,27 @@ Table of Contents
 3.1 By Hierarchy
 ----------------
 
-+-----------------------------------+-----------+
-| Name                              | Power (W) |
-+-----------------------------------+-----------+
-| riscv_cnn_soc_top                 |     0.254 |
-|   u_accel                         |     0.107 |
-|     array                         |     0.019 |
-|       g_rows[7].g_cols[7].pe_cell |     0.001 |
-|     control                       |     0.010 |
-|     finishing                     |     0.023 |
-|     memory                        |     0.053 |
-|     perf_mon                      |     0.001 |
-|   u_adapter                       |     0.001 |
-|   u_core                          |     0.104 |
-|     u_pipe_ex_mem                 |     0.024 |
-|     u_pipe_id_ex                  |     0.023 |
-|     u_pipe_if_id                  |     0.007 |
-|     u_pipe_mem_wb                 |     0.008 |
-|     u_regfile                     |     0.010 |
-|   u_dma                           |     0.007 |
-|   u_dmem                          |     0.005 |
-|     u_ram                         |     0.005 |
-|   u_host                          |     0.002 |
-|   u_imem                          |     0.025 |
-|   u_timer                         |     0.002 |
-+-----------------------------------+-----------+
++-------------------+-----------+
+| Name              | Power (W) |
++-------------------+-----------+
+| riscv_cnn_soc_top |     0.216 |
+|   u_accel         |     0.091 |
+|     array         |     0.016 |
+|     control       |     0.009 |
+|     finishing     |     0.018 |
+|     memory        |     0.046 |
+|   u_core          |     0.091 |
+|     u_pipe_ex_mem |     0.020 |
+|     u_pipe_id_ex  |     0.020 |
+|     u_pipe_if_id  |     0.006 |
+|     u_pipe_mem_wb |     0.007 |
+|     u_regfile     |     0.009 |
+|   u_dma           |     0.004 |
+|   u_dmem          |     0.003 |
+|     u_ram         |     0.003 |
+|   u_host          |     0.002 |
+|   u_imem          |     0.023 |
+|   u_timer         |     0.002 |
++-------------------+-----------+
 
 

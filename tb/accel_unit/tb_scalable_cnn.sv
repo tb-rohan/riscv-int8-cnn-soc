@@ -49,6 +49,7 @@ module tb_scalable_cnn import cnn_pkg::*; ();
     end
   endtask
 
+  string model_dir;
   string vec_dir;
   integer exp_w_words;
   integer exp_b_words;
@@ -66,6 +67,10 @@ module tb_scalable_cnn import cnn_pkg::*; ();
   logic [2:0] prev_ctrl_state;
 
   initial begin
+    if (!$value$plusargs("MODEL_DIR=%s", model_dir)) begin
+      if (N == 8) model_dir = "vectors/upgraded/n8";
+      else        model_dir = "vectors/upgraded/n4";
+    end
     if (!$value$plusargs("VEC_DIR=%s", vec_dir)) begin
       if (N == 8) vec_dir = "vectors/upgraded/n8/samples/0";
       else        vec_dir = "vectors/upgraded/n4/samples/0";
@@ -100,8 +105,8 @@ module tb_scalable_cnn import cnn_pkg::*; ();
     for (i = 0; i < 64; i = i + 1) dut.control.instruction_mem[i] = '0;
     for (i = 0; i < 16; i = i + 1) gold4[i] = '0;
 
-    $readmemh({vec_dir, "/weights.hex"}, dut.memory.weights, 0, exp_w_words - 1);
-    $readmemh({vec_dir, "/biases.hex"}, dut.memory.biases, 0, exp_b_words - 1);
+    $readmemh({model_dir, "/weights.hex"}, dut.memory.weights, 0, exp_w_words - 1);
+    $readmemh({model_dir, "/biases.hex"}, dut.memory.biases, 0, exp_b_words - 1);
     $readmemh({vec_dir, "/input.hex"}, dut.memory.feature_a, 0, 783);
     $readmemh({vec_dir, "/golden_layer0.hex"}, gold0, 0, exp_l0_words - 1);
     $readmemh({vec_dir, "/golden_layer1.hex"}, gold1, 0, exp_l1_words - 1);
@@ -113,7 +118,7 @@ module tb_scalable_cnn import cnn_pkg::*; ();
     @(negedge clk);
     rst_n = 1'b1;
     // ctrl_unit clears instruction_mem on async reset, so load after rst_n=1
-    $readmemh({vec_dir, "/instructions.hex"}, dut.control.instruction_mem, 0, 5);
+    $readmemh({model_dir, "/instructions.hex"}, dut.control.instruction_mem, 0, 5);
 
     read_reg(8'h08, cap_val);
     if (cap_val !== CAP_ID)

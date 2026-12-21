@@ -4,7 +4,9 @@
 
 ## 1. Master Regression Summary (`python run_all.py`)
 
-**Result:** **91 / 91 PASS (100.0%, 0 FAIL)** in **157.58 s** (auto-rebuilds stale `.vvp` binaries; `scripts/run_all_regressions.py` delegates directly to `run_all.py`).
+**Result:** **91 / 91 PASS (100.0%, 0 FAIL)** in **173.81 s** (GS-08 clean `--rebuild`; auto-rebuilds stale `.vvp` binaries; `scripts/run_all_regressions.py` delegates directly to `run_all.py`).
+
+*(Updated from the earlier GS-05 `157.58 s` run and GS-07 `174.33 s` run; matches `regression_results.json`.)*
 
 | Tier | Test / Suite | Count | Status | Measured Cycles / Metric |
 | :--- | :--- | :---: | :---: | :--- |
@@ -40,11 +42,11 @@
 
 ## 3. Multi-Sample Full-SoC Benchmarks (`scripts/run_mnist_benchmark.py --samples 10`)
 
-| Configuration | Bit-Exact Logits | Subset Label Acc | Avg Cycles/Sample | DMA Cycles | Throughput @ 100 MHz |
+| Configuration | Bit-Exact Logits | Subset Label Acc | Avg Cycles/Sample | DMA Cycles | Throughput @ Closed 90.001 MHz |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Baseline `N=4` (legacy `vectors/smoke/`) | **100 / 100 (100.0%)** | 10 / 10 (100.0%) | **55,034** *(down from 80,874)* | 785 | 1,817.1 inf/s |
-| Upgraded `N=4` (`vectors/upgraded/n4/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **55,034** | 785 | 1,817.1 inf/s |
-| Upgraded `N=8` (`vectors/upgraded/n8/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **30,458** | 1,569 | 3,283.2 inf/s |
+| Baseline `N=4` (legacy `vectors/smoke/`) | **100 / 100 (100.0%)** | 10 / 10 (100.0%) | **55,034** *(down from 80,874)* | 785 | 1,635.4 inf/s |
+| Upgraded `N=4` (`vectors/upgraded/n4/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **55,034** | 785 | 1,635.4 inf/s |
+| Upgraded `N=8` (`vectors/upgraded/n8/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **30,458** | 1,569 | 2,954.9 inf/s |
 
 *\*On the legacy 10-sample subset, sample `#18` (`label=3`) is predicted `2` (score `11` vs `9`); across the full 10,000-image MNIST test set, Upgraded INT8 scores **98.67%** vs Baseline INT8 **96.44%** (+2.23 pp).*
 
@@ -57,4 +59,9 @@
 | 3-image sequential (`overlap=0`) | 164,294 cyc | 90,581 cyc |
 | 3-image overlapped (3-bank ring) | **162,694 cyc** (saved 1,600) | **87,413 cyc** (saved 3,168) |
 | Measured `overlap_cycles` (`busy && dma_busy`) | **1,570 cyc** (100% hidden) | **3,138 cyc** (100% hidden) |
-| Live `PERF_*` invariants (8 inferences) | `430,672 = 171,696 + 258,976` (39.87% active) | `227,832 = 71,344 + 156,488` (31.31% active) |
+| Live `PERF_*` invariants (8 inferences) | `430,672 = 171,696 + 258,976` (39.87% wavefront active; 20.12% logical PE util) | `227,832 = 71,344 + 156,488` (31.31% wavefront active; 9.51% logical PE util) |
+
+## 5. Independent Audit Checks (GS-08)
+- **No weakened/skipped/hardcoded tests:** `run_all.py` hardened to reject outputs containing `FAIL` alongside `PASS`; `tb_dma_overlap.sv` relabeled `util=` → `wavefront_active=`.
+- **Golden model parity:** `ml/golden_model.py` verified **11/11** baseline vector dirs + **20/20** deduplicated upgraded sample dirs (`N=4` & `N=8`) bit-exact across all 5 layers.
+- **ML split & USPS separation:** Verified `include_usps_train=false`, `seed=42`, checkpoint SHA-256 `7e5610b24c8aaef7...` matches `training_report.json`, and `N=4`/`N=8` accuracies are identical across all 14 evaluation sets.

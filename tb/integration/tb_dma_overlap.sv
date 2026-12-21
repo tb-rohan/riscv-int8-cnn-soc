@@ -487,7 +487,7 @@ module tb_dma_overlap import cnn_pkg::*; ();
         $fatal(1, "PERF infer_count mismatch: got %0d exp 8", p_inf);
       if (p_ovl == 0 || p_dstall == 0)
         $fatal(1, "PERF overlap/dma_stall expected >0, got ovl=%0d dstall=%0d", p_ovl, p_dstall);
-      $display("[PASS] N=%0d TEST 6 (HW PERF MON): exec=%0d mac=%0d (util=%.2f%%) idle=%0d pool=%0d mem_stall=%0d dma_active=%0d dma_stall=%0d overlap=%0d infers=%0d",
+      $display("[PASS] N=%0d TEST 6 (HW PERF MON): exec=%0d mac=%0d (wavefront_active=%.2f%%) idle=%0d pool=%0d mem_stall=%0d dma_active=%0d dma_stall=%0d overlap=%0d infers=%0d",
                N, p_exec, p_mac, (100.0 * p_mac) / p_exec, p_idle, p_pool, p_mstall, p_dma, p_dstall, p_ovl, p_inf);
     end
 

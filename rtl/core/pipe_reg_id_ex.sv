@@ -51,31 +51,38 @@ module pipe_reg_id_ex (
   output logic [1:0]  ex_wb_src
 );
 
+  // Split control (cleared on flush) from datapath (stall-only CE) to cut flush fanout
+  // from ~192 FFs to 7 FFs for 100 MHz timing closure.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ex_valid       <= 1'b0;
-      ex_pc          <= 32'h0;
-      ex_pc_plus4    <= 32'h0;
-      ex_rdata1      <= 32'h0;
-      ex_rdata2      <= 32'h0;
-      ex_imm         <= 32'h0;
-      ex_rs1         <= 5'd0;
-      ex_rs2         <= 5'd0;
-      ex_rd          <= 5'd0;
-      ex_reg_write   <= 1'b0;
-      ex_mem_read    <= 1'b0;
-      ex_mem_write   <= 1'b0;
-      ex_mem_size    <= 3'd0;
-      ex_branch      <= 1'b0;
-      ex_branch_type <= 3'd0;
-      ex_jump        <= 1'b0;
-      ex_jalr        <= 1'b0;
-      ex_alu_src_a   <= 1'b0;
-      ex_alu_src_b   <= 1'b0;
-      ex_alu_op      <= 4'd0;
-      ex_wb_src      <= 2'd0;
+      ex_valid     <= 1'b0;
+      ex_reg_write <= 1'b0;
+      ex_mem_read  <= 1'b0;
+      ex_mem_write <= 1'b0;
+      ex_branch    <= 1'b0;
+      ex_jump      <= 1'b0;
+      ex_jalr      <= 1'b0;
     end else if (flush) begin
-      ex_valid       <= 1'b0;
+      ex_valid     <= 1'b0;
+      ex_reg_write <= 1'b0;
+      ex_mem_read  <= 1'b0;
+      ex_mem_write <= 1'b0;
+      ex_branch    <= 1'b0;
+      ex_jump      <= 1'b0;
+      ex_jalr      <= 1'b0;
+    end else if (!stall) begin
+      ex_valid     <= id_valid;
+      ex_reg_write <= id_valid && id_reg_write;
+      ex_mem_read  <= id_valid && id_mem_read;
+      ex_mem_write <= id_valid && id_mem_write;
+      ex_branch    <= id_valid && id_branch;
+      ex_jump      <= id_valid && id_jump;
+      ex_jalr      <= id_valid && id_jalr;
+    end
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
       ex_pc          <= 32'h0;
       ex_pc_plus4    <= 32'h0;
       ex_rdata1      <= 32'h0;
@@ -84,20 +91,13 @@ module pipe_reg_id_ex (
       ex_rs1         <= 5'd0;
       ex_rs2         <= 5'd0;
       ex_rd          <= 5'd0;
-      ex_reg_write   <= 1'b0;
-      ex_mem_read    <= 1'b0;
-      ex_mem_write   <= 1'b0;
       ex_mem_size    <= 3'd0;
-      ex_branch      <= 1'b0;
       ex_branch_type <= 3'd0;
-      ex_jump        <= 1'b0;
-      ex_jalr        <= 1'b0;
       ex_alu_src_a   <= 1'b0;
       ex_alu_src_b   <= 1'b0;
       ex_alu_op      <= 4'd0;
       ex_wb_src      <= 2'd0;
     end else if (!stall) begin
-      ex_valid       <= id_valid;
       ex_pc          <= id_pc;
       ex_pc_plus4    <= id_pc_plus4;
       ex_rdata1      <= id_rdata1;
@@ -106,14 +106,8 @@ module pipe_reg_id_ex (
       ex_rs1         <= id_rs1;
       ex_rs2         <= id_rs2;
       ex_rd          <= id_rd;
-      ex_reg_write   <= id_reg_write;
-      ex_mem_read    <= id_mem_read;
-      ex_mem_write   <= id_mem_write;
       ex_mem_size    <= id_mem_size;
-      ex_branch      <= id_branch;
       ex_branch_type <= id_branch_type;
-      ex_jump        <= id_jump;
-      ex_jalr        <= id_jalr;
       ex_alu_src_a   <= id_alu_src_a;
       ex_alu_src_b   <= id_alu_src_b;
       ex_alu_op      <= id_alu_op;

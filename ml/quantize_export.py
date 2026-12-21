@@ -351,13 +351,6 @@ def export_vector_set(
         outs = run_network_int8(inp_pad, configs, w_list, b_list)
 
         write_hex_words(sdir / "input.hex", pack_words_generic(inp_pad, array_n), f_bits)
-        write_hex_words(sdir / "weights.hex", w_words, w_bits)
-        write_hex_words(sdir / "biases.hex", b_words, b_bits)
-        write_hex_words(sdir / "instructions.hex", instr_words, 128)
-        with open(sdir / "layer_configs.json", "w", encoding="utf-8") as f:
-            json.dump(cfg_json, f, indent=2)
-        with open(sdir / "quantization.json", "w", encoding="utf-8") as f:
-            json.dump(quant_meta, f, indent=2)
         for li, ot in enumerate(outs):
             write_hex_words(sdir / f"golden_layer{li}.hex", pack_words_generic(ot, array_n), f_bits)
         logits = [int(v) for v in outs[-1].reshape(-1)[:10]]

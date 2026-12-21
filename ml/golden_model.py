@@ -310,11 +310,17 @@ def run_network_int8(
 
 
 def load_exported_vector_dir(vec_dir: Path, array_n: int = 4):
-    """Load an exported vector directory into (input_hwc, configs, weights, biases, goldens)."""
-    with open(vec_dir / "layer_configs.json", "r", encoding="utf-8") as f:
+    """Load an exported vector directory into (input_hwc, configs, weights, biases, goldens).
+
+    Shared model files (layer_configs.json, weights.hex, biases.hex) are looked up
+    in `vec_dir` first, falling back to `vec_dir.parent.parent` (for deduplicated
+    `vectors/upgraded/n{4,8}/samples/<id>/` layouts).
+    """
+    shared_dir = vec_dir if (vec_dir / "layer_configs.json").exists() else vec_dir.parent.parent
+    with open(shared_dir / "layer_configs.json", "r", encoding="utf-8") as f:
         cfgs = [LayerConfig.from_dict(d) for d in json.load(f)]
-    weight_words = read_hex_words(vec_dir / "weights.hex", array_n * 8)
-    bias_words = read_hex_words(vec_dir / "biases.hex", array_n * 32)
+    weight_words = read_hex_words(shared_dir / "weights.hex", array_n * 8)
+    bias_words = read_hex_words(shared_dir / "biases.hex", array_n * 32)
     inp_words = np.array(read_hex_words(vec_dir / "input.hex", array_n * 8), dtype=object if array_n > 4 else np.uint32)
     if array_n <= 4:
         inp = unpack_hw_words(inp_words, cfgs[0].in_h, cfgs[0].in_w, cfgs[0].in_c, array_n)

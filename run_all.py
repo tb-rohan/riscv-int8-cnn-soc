@@ -199,7 +199,7 @@ def run_cnn_suite(force_rebuild: bool):
         ok, out, err, elapsed = run_cmd(["vvp", str(vvp_out)])
         cyc_m = re.search(r"total_cycles=(\d+)", out) or re.search(r"cycles=(\d+)", out)
         cycles = int(cyc_m.group(1)) if cyc_m else None
-        status = "PASS" if (ok and "PASS" in out and "FATAL" not in out) else "FAIL"
+        status = "PASS" if (ok and "PASS" in out and "FATAL" not in out and "FAIL" not in out) else "FAIL"
         results.append({"suite": "CNN", "name": label, "status": status, "cycles": cycles, "time_ms": round(elapsed * 1000, 2), "details": "Simulation passed cleanly" if status == "PASS" else (err or out[-200:])})
         cyc_str = f"Cycles={cycles}" if cycles is not None else ""
         print(f"  [{status}] {label:<30} {cyc_str:<16} ({elapsed:.2f} s)")
@@ -245,7 +245,7 @@ def run_soc_suite(soc_n4_vvp: Path, soc_n8_vvp: Path, adapter_vvp: Path, dma_vvp
     print("=" * 80)
 
     ok, out, err, elapsed = run_cmd(["vvp", str(adapter_vvp)])
-    st = "PASS" if (ok and "PASS" in out) else "FAIL"
+    st = "PASS" if (ok and "PASS" in out and "FATAL" not in out and "FAIL" not in out) else "FAIL"
     results.append({"suite": "SoC", "name": "tb_accel_adapter", "status": st, "cycles": None, "time_ms": round(elapsed * 1000, 2), "details": "Capability reg, watchdog timeout abort, W1C status"})
     print(f"  [{st}] {'tb_accel_adapter':<34} ({elapsed:.2f} s)")
 

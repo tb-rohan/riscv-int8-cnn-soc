@@ -1,7 +1,7 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 ---------------------------------------------------------------------------------------------------------------------------------------------
 | Tool Version : Vivado v.2026.1 (win64) Build 6511674 Tue Jun 16 11:02:23 MDT 2026
-| Date         : Tue Dec 22 01:35:26 2026
+| Date         : Tue Dec 22 02:45:19 2026
 | Host         : FLEX-5 running 64-bit major release  (build 9200)
 | Command      : report_drc -file fpga/reports/soc_n8_ooc/post_route_drc.rpt
 | Design       : riscv_cnn_soc_top
@@ -24,14 +24,14 @@ Table of Contents
       Design limits: <entire design considered>
            Ruledeck: default
              Max checks: <unlimited>
-             Checks found: 504
+             Checks found: 507
 +-----------+----------+----------------------------+--------+
 | Rule      | Severity | Description                | Checks |
 +-----------+----------+----------------------------+--------+
 | CHECK-3   | Warning  | Report rule limit reached  | 1      |
-| DPIP-1    | Warning  | Input pipelining           | 234    |
+| DPIP-1    | Warning  | Input pipelining           | 236    |
 | DPOP-1    | Warning  | PREG Output pipelining     | 12     |
-| DPOP-2    | Warning  | MREG Output pipelining     | 88     |
+| DPOP-2    | Warning  | MREG Output pipelining     | 89     |
 | DPOR-1    | Warning  | Asynchronous load check    | 148    |
 | REQP-1839 | Warning  | RAMB36 async control check | 20     |
 | RTSTAT-10 | Warning  | No routable loads          | 1      |
@@ -1201,15 +1201,25 @@ Related violations: <none>
 
 DPIP-1#232 Warning
 Input pipelining  
-DSP u_accel/memory/row_pitch_plus_icg0 input u_accel/memory/row_pitch_plus_icg0/A[29:0] is not pipelined. Pipelining DSP48 input will improve performance.
+DSP u_accel/memory/reg_row_start_x_offset0 input u_accel/memory/reg_row_start_x_offset0/A[29:0] is not pipelined. Pipelining DSP48 input will improve performance.
 Related violations: <none>
 
 DPIP-1#233 Warning
 Input pipelining  
-DSP u_accel/memory/row_pitch_plus_icg0 input u_accel/memory/row_pitch_plus_icg0/B[17:0] is not pipelined. Pipelining DSP48 input will improve performance.
+DSP u_accel/memory/reg_row_start_x_offset0 input u_accel/memory/reg_row_start_x_offset0/B[17:0] is not pipelined. Pipelining DSP48 input will improve performance.
 Related violations: <none>
 
 DPIP-1#234 Warning
+Input pipelining  
+DSP u_accel/memory/row_pitch_plus_icg0 input u_accel/memory/row_pitch_plus_icg0/A[29:0] is not pipelined. Pipelining DSP48 input will improve performance.
+Related violations: <none>
+
+DPIP-1#235 Warning
+Input pipelining  
+DSP u_accel/memory/row_pitch_plus_icg0 input u_accel/memory/row_pitch_plus_icg0/B[17:0] is not pipelined. Pipelining DSP48 input will improve performance.
+Related violations: <none>
+
+DPIP-1#236 Warning
 Input pipelining  
 DSP u_accel/memory/row_pitch_plus_icg0 input u_accel/memory/row_pitch_plus_icg0/C[47:0] is not pipelined. Pipelining DSP48 input will improve performance.
 Related violations: <none>
@@ -1710,6 +1720,11 @@ DSP u_accel/memory/pool_row_step_21 multiplier stage u_accel/memory/pool_row_ste
 Related violations: <none>
 
 DPOP-2#88 Warning
+MREG Output pipelining  
+DSP u_accel/memory/reg_row_start_x_offset0 multiplier stage u_accel/memory/reg_row_start_x_offset0/P[47:0] is not pipelined (MREG=0). Pipelining the multiplier function will improve performance and will save significant power so it is suggested whenever possible to fully pipeline this function.  If this multiplier was inferred, it is suggested to describe an additional register stage after this function.  If there is no registered adder/accumulator following the multiply function, two pipeline stages are suggested to allow both the MREG and PREG registers to be used.  If the DSP48 was instantiated in the design, it is suggested to set both the MREG and PREG attributes to 1 when performing multiply functions.
+Related violations: <none>
+
+DPOP-2#89 Warning
 MREG Output pipelining  
 DSP u_accel/memory/row_pitch_plus_icg0 multiplier stage u_accel/memory/row_pitch_plus_icg0/P[47:0] is not pipelined (MREG=0). Pipelining the multiplier function will improve performance and will save significant power so it is suggested whenever possible to fully pipeline this function.  If this multiplier was inferred, it is suggested to describe an additional register stage after this function.  If there is no registered adder/accumulator following the multiply function, two pipeline stages are suggested to allow both the MREG and PREG registers to be used.  If the DSP48 was instantiated in the design, it is suggested to set both the MREG and PREG attributes to 1 when performing multiply functions.
 Related violations: <none>

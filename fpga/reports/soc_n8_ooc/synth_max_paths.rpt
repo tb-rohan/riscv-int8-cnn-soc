@@ -1,7 +1,7 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
 ---------------------------------------------------------------------------------------------------------------------------------------------
 | Tool Version : Vivado v.2026.1 (win64) Build 6511674 Tue Jun 16 11:02:23 MDT 2026
-| Date         : Tue Dec 22 01:21:22 2026
+| Date         : Tue Dec 22 02:37:53 2026
 | Host         : FLEX-5 running 64-bit major release  (build 9200)
 | Command      : report_timing -max_paths 5 -sort_by slack -file fpga/reports/soc_n8_ooc/synth_max_paths.rpt
 | Design       : riscv_cnn_soc_top
@@ -12,18 +12,18 @@ Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanc
 
 Timing Report
 
-Slack (VIOLATED) :        -1.053ns  (required time - arrival time)
-  Source:                 u_accel/memory/stride_val_reg[3]/C
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
-  Destination:            u_accel/memory/cur_row_base_reg[9]/D
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
+Slack (MET) :             1.267ns  (required time - arrival time)
+  Source:                 u_accel/memory/write_count_reg[4]/C
+                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
+  Destination:            u_accel/memory/feature_a_reg_0/ADDRARDADDR[10]
+                            (rising edge-triggered cell RAMB36E1 clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
   Path Group:             clk
   Path Type:              Setup (Max at Slow Process Corner)
-  Requirement:            10.000ns  (clk rise@10.000ns - clk rise@0.000ns)
-  Data Path Delay:        11.078ns  (logic 7.121ns (64.282%)  route 3.957ns (35.718%))
-  Logic Levels:           12  (CARRY4=6 DSP48E1=1 LUT3=1 LUT4=2 LUT5=2)
+  Requirement:            11.111ns  (clk rise@11.111ns - clk rise@0.000ns)
+  Data Path Delay:        9.194ns  (logic 6.102ns (66.372%)  route 3.092ns (33.628%))
+  Logic Levels:           3  (DSP48E1=1 LUT4=1 LUT6=1)
   Clock Path Skew:        -0.049ns (DCD - SCD + CPR)
-    Destination Clock Delay (DCD):    0.924ns = ( 10.924 - 10.000 ) 
+    Destination Clock Delay (DCD):    0.924ns = ( 12.035 - 11.111 ) 
     Source Clock Delay      (SCD):    0.973ns
     Clock Pessimism Removal (CPR):    0.000ns
   Clock Uncertainty:      0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
@@ -36,70 +36,47 @@ Slack (VIOLATED) :        -1.053ns  (required time - arrival time)
   -------------------------------------------------------------------    -------------------
                          (clock clk rise edge)        0.000     0.000 r  <hidden>
                                                       0.000     0.000 r  clk
-                         net (fo=24365, unset)        0.973     0.973    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/stride_val_reg[3]/C
+                         net (fo=24333, unset)        0.973     0.973    u_accel/memory/clk
+                         FDCE                                         r  u_accel/memory/write_count_reg[4]/C
   -------------------------------------------------------------------    -------------------
-                         FDCE (Prop_fdce_C_Q)         0.478     1.451 f  u_accel/memory/stride_val_reg[3]/Q
-                         net (fo=39, unplaced)        0.839     2.290    u_accel/memory/stride_val_reg_n_0_[3]
-                         LUT4 (Prop_lut4_I1_O)        0.295     2.585 r  u_accel/memory/i___21_i_1/O
-                         net (fo=58, unplaced)        0.535     3.120    u_accel/memory/i___21_i_1_n_0
-                         LUT5 (Prop_lut5_I3_O)        0.124     3.244 r  u_accel/memory/cur_row_base1_i_20/O
-                         net (fo=2, unplaced)         0.460     3.704    u_accel/memory/cur_row_base1_i_20_n_0
-                         LUT3 (Prop_lut3_I2_O)        0.117     3.821 r  u_accel/memory/cur_row_base1_i_12/O
-                         net (fo=2, unplaced)         0.517     4.338    u_accel/memory/cur_row_base1_i_12_n_0
-                         LUT4 (Prop_lut4_I0_O)        0.331     4.669 r  u_accel/memory/cur_row_base1_i_16/O
-                         net (fo=1, unplaced)         0.000     4.669    u_accel/memory/cur_row_base1_i_16_n_0
-                         CARRY4 (Prop_carry4_S[3]_CO[3])
-                                                      0.376     5.045 r  u_accel/memory/cur_row_base1_i_3/CO[3]
-                         net (fo=1, unplaced)         0.000     5.045    u_accel/memory/cur_row_base1_i_3_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117     5.162 r  u_accel/memory/cur_row_base1_i_2/CO[3]
-                         net (fo=1, unplaced)         0.000     5.162    u_accel/memory/cur_row_base1_i_2_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337     5.499 r  u_accel/memory/cur_row_base1_i_1/O[1]
-                         net (fo=2, unplaced)         0.803     6.302    u_accel/memory/cur_row_base1_i_1_n_6
-                         DSP48E1 (Prop_dsp48e1_B[9]_P[1])
-                                                      3.835    10.137 r  u_accel/memory/cur_row_base1/P[1]
-                         net (fo=1, unplaced)         0.803    10.940    u_accel/memory/cur_row_base1_n_104
-                         LUT5 (Prop_lut5_I4_O)        0.124    11.064 r  u_accel/memory/cur_row_base[3]_i_8/O
-                         net (fo=1, unplaced)         0.000    11.064    u_accel/memory/cur_row_base[3]_i_8_n_0
-                         CARRY4 (Prop_carry4_S[1]_CO[3])
-                                                      0.533    11.597 r  u_accel/memory/cur_row_base_reg[3]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.597    u_accel/memory/cur_row_base_reg[3]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117    11.714 r  u_accel/memory/cur_row_base_reg[7]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.714    u_accel/memory/cur_row_base_reg[7]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337    12.051 r  u_accel/memory/cur_row_base_reg[10]_i_1/O[1]
-                         net (fo=1, unplaced)         0.000    12.051    u_accel/memory/cur_row_base0_in[9]
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[9]/D
+                         FDCE (Prop_fdce_C_Q)         0.478     1.451 r  u_accel/memory/write_count_reg[4]/Q
+                         net (fo=3, unplaced)         0.803     2.254    u_accel/memory/write_count_reg_n_0_[4]
+                         DSP48E1 (Prop_dsp48e1_A[4]_P[6])
+                                                      5.376     7.630 r  u_accel/memory/p_1_out/P[6]
+                         net (fo=1, unplaced)         0.803     8.433    u_accel/memory/p_1_out_n_99
+                         LUT4 (Prop_lut4_I3_O)        0.124     8.557 r  u_accel/memory/feature_c_reg_0_i_48/O
+                         net (fo=3, unplaced)         0.683     9.240    u_accel/memory/feature_c_reg_0_i_48_n_0
+                         LUT6 (Prop_lut6_I3_O)        0.124     9.364 r  u_accel/memory/feature_a_reg_0_i_5/O
+                         net (fo=4, unplaced)         0.803    10.167    u_accel/memory/fa_waddr[6]
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/ADDRARDADDR[10]
   -------------------------------------------------------------------    -------------------
 
-                         (clock clk rise edge)       10.000    10.000 r  <hidden>
-                                                      0.000    10.000 r  clk
-                         net (fo=24365, unset)        0.924    10.924    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[9]/C
-                         clock pessimism              0.000    10.924    <hidden>
-                         clock uncertainty           -0.035    10.889    <hidden>
-                         FDCE (Setup_fdce_C_D)        0.109    10.998    u_accel/memory/cur_row_base_reg[9]
+                         (clock clk rise edge)       11.111    11.111 r  <hidden>
+                                                      0.000    11.111 r  clk
+                         net (fo=24333, unset)        0.924    12.035    u_accel/memory/clk
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/CLKARDCLK
+                         clock pessimism              0.000    12.035    <hidden>
+                         clock uncertainty           -0.035    12.000    <hidden>
+                         RAMB36E1 (Setup_ramb36e1_CLKARDCLK_ADDRARDADDR[10])
+                                                     -0.566    11.434    u_accel/memory/feature_a_reg_0
   -------------------------------------------------------------------
-                         required time                         10.998    <hidden>
-                         arrival time                         -12.051    <hidden>
+                         required time                         11.434    <hidden>
+                         arrival time                         -10.167    <hidden>
   -------------------------------------------------------------------
-                         slack                                 -1.053    <hidden>
+                         slack                                  1.267    <hidden>
 
-Slack (VIOLATED) :        -0.972ns  (required time - arrival time)
-  Source:                 u_accel/memory/stride_val_reg[3]/C
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
-  Destination:            u_accel/memory/cur_row_base_reg[10]/D
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
+Slack (MET) :             1.267ns  (required time - arrival time)
+  Source:                 u_accel/memory/write_count_reg[4]/C
+                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
+  Destination:            u_accel/memory/feature_a_reg_0/ADDRARDADDR[11]
+                            (rising edge-triggered cell RAMB36E1 clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
   Path Group:             clk
   Path Type:              Setup (Max at Slow Process Corner)
-  Requirement:            10.000ns  (clk rise@10.000ns - clk rise@0.000ns)
-  Data Path Delay:        10.997ns  (logic 7.040ns (64.019%)  route 3.957ns (35.981%))
-  Logic Levels:           12  (CARRY4=6 DSP48E1=1 LUT3=1 LUT4=2 LUT5=2)
+  Requirement:            11.111ns  (clk rise@11.111ns - clk rise@0.000ns)
+  Data Path Delay:        9.194ns  (logic 6.102ns (66.372%)  route 3.092ns (33.628%))
+  Logic Levels:           3  (DSP48E1=1 LUT4=1 LUT6=1)
   Clock Path Skew:        -0.049ns (DCD - SCD + CPR)
-    Destination Clock Delay (DCD):    0.924ns = ( 10.924 - 10.000 ) 
+    Destination Clock Delay (DCD):    0.924ns = ( 12.035 - 11.111 ) 
     Source Clock Delay      (SCD):    0.973ns
     Clock Pessimism Removal (CPR):    0.000ns
   Clock Uncertainty:      0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
@@ -112,70 +89,47 @@ Slack (VIOLATED) :        -0.972ns  (required time - arrival time)
   -------------------------------------------------------------------    -------------------
                          (clock clk rise edge)        0.000     0.000 r  <hidden>
                                                       0.000     0.000 r  clk
-                         net (fo=24365, unset)        0.973     0.973    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/stride_val_reg[3]/C
+                         net (fo=24333, unset)        0.973     0.973    u_accel/memory/clk
+                         FDCE                                         r  u_accel/memory/write_count_reg[4]/C
   -------------------------------------------------------------------    -------------------
-                         FDCE (Prop_fdce_C_Q)         0.478     1.451 f  u_accel/memory/stride_val_reg[3]/Q
-                         net (fo=39, unplaced)        0.839     2.290    u_accel/memory/stride_val_reg_n_0_[3]
-                         LUT4 (Prop_lut4_I1_O)        0.295     2.585 r  u_accel/memory/i___21_i_1/O
-                         net (fo=58, unplaced)        0.535     3.120    u_accel/memory/i___21_i_1_n_0
-                         LUT5 (Prop_lut5_I3_O)        0.124     3.244 r  u_accel/memory/cur_row_base1_i_20/O
-                         net (fo=2, unplaced)         0.460     3.704    u_accel/memory/cur_row_base1_i_20_n_0
-                         LUT3 (Prop_lut3_I2_O)        0.117     3.821 r  u_accel/memory/cur_row_base1_i_12/O
-                         net (fo=2, unplaced)         0.517     4.338    u_accel/memory/cur_row_base1_i_12_n_0
-                         LUT4 (Prop_lut4_I0_O)        0.331     4.669 r  u_accel/memory/cur_row_base1_i_16/O
-                         net (fo=1, unplaced)         0.000     4.669    u_accel/memory/cur_row_base1_i_16_n_0
-                         CARRY4 (Prop_carry4_S[3]_CO[3])
-                                                      0.376     5.045 r  u_accel/memory/cur_row_base1_i_3/CO[3]
-                         net (fo=1, unplaced)         0.000     5.045    u_accel/memory/cur_row_base1_i_3_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117     5.162 r  u_accel/memory/cur_row_base1_i_2/CO[3]
-                         net (fo=1, unplaced)         0.000     5.162    u_accel/memory/cur_row_base1_i_2_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337     5.499 r  u_accel/memory/cur_row_base1_i_1/O[1]
-                         net (fo=2, unplaced)         0.803     6.302    u_accel/memory/cur_row_base1_i_1_n_6
-                         DSP48E1 (Prop_dsp48e1_B[9]_P[1])
-                                                      3.835    10.137 r  u_accel/memory/cur_row_base1/P[1]
-                         net (fo=1, unplaced)         0.803    10.940    u_accel/memory/cur_row_base1_n_104
-                         LUT5 (Prop_lut5_I4_O)        0.124    11.064 r  u_accel/memory/cur_row_base[3]_i_8/O
-                         net (fo=1, unplaced)         0.000    11.064    u_accel/memory/cur_row_base[3]_i_8_n_0
-                         CARRY4 (Prop_carry4_S[1]_CO[3])
-                                                      0.533    11.597 r  u_accel/memory/cur_row_base_reg[3]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.597    u_accel/memory/cur_row_base_reg[3]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117    11.714 r  u_accel/memory/cur_row_base_reg[7]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.714    u_accel/memory/cur_row_base_reg[7]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_O[2])
-                                                      0.256    11.970 r  u_accel/memory/cur_row_base_reg[10]_i_1/O[2]
-                         net (fo=1, unplaced)         0.000    11.970    u_accel/memory/cur_row_base0_in[10]
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[10]/D
+                         FDCE (Prop_fdce_C_Q)         0.478     1.451 r  u_accel/memory/write_count_reg[4]/Q
+                         net (fo=3, unplaced)         0.803     2.254    u_accel/memory/write_count_reg_n_0_[4]
+                         DSP48E1 (Prop_dsp48e1_A[4]_P[7])
+                                                      5.376     7.630 r  u_accel/memory/p_1_out/P[7]
+                         net (fo=1, unplaced)         0.803     8.433    u_accel/memory/p_1_out_n_98
+                         LUT4 (Prop_lut4_I3_O)        0.124     8.557 r  u_accel/memory/feature_c_reg_0_i_47/O
+                         net (fo=3, unplaced)         0.683     9.240    u_accel/memory/feature_c_reg_0_i_47_n_0
+                         LUT6 (Prop_lut6_I3_O)        0.124     9.364 r  u_accel/memory/feature_a_reg_0_i_4/O
+                         net (fo=4, unplaced)         0.803    10.167    u_accel/memory/fa_waddr[7]
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/ADDRARDADDR[11]
   -------------------------------------------------------------------    -------------------
 
-                         (clock clk rise edge)       10.000    10.000 r  <hidden>
-                                                      0.000    10.000 r  clk
-                         net (fo=24365, unset)        0.924    10.924    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[10]/C
-                         clock pessimism              0.000    10.924    <hidden>
-                         clock uncertainty           -0.035    10.889    <hidden>
-                         FDCE (Setup_fdce_C_D)        0.109    10.998    u_accel/memory/cur_row_base_reg[10]
+                         (clock clk rise edge)       11.111    11.111 r  <hidden>
+                                                      0.000    11.111 r  clk
+                         net (fo=24333, unset)        0.924    12.035    u_accel/memory/clk
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/CLKARDCLK
+                         clock pessimism              0.000    12.035    <hidden>
+                         clock uncertainty           -0.035    12.000    <hidden>
+                         RAMB36E1 (Setup_ramb36e1_CLKARDCLK_ADDRARDADDR[11])
+                                                     -0.566    11.434    u_accel/memory/feature_a_reg_0
   -------------------------------------------------------------------
-                         required time                         10.998    <hidden>
-                         arrival time                         -11.970    <hidden>
+                         required time                         11.434    <hidden>
+                         arrival time                         -10.167    <hidden>
   -------------------------------------------------------------------
-                         slack                                 -0.972    <hidden>
+                         slack                                  1.267    <hidden>
 
-Slack (VIOLATED) :        -0.948ns  (required time - arrival time)
-  Source:                 u_accel/memory/stride_val_reg[3]/C
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
-  Destination:            u_accel/memory/cur_row_base_reg[8]/D
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
+Slack (MET) :             1.267ns  (required time - arrival time)
+  Source:                 u_accel/memory/write_count_reg[4]/C
+                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
+  Destination:            u_accel/memory/feature_a_reg_0/ADDRARDADDR[12]
+                            (rising edge-triggered cell RAMB36E1 clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
   Path Group:             clk
   Path Type:              Setup (Max at Slow Process Corner)
-  Requirement:            10.000ns  (clk rise@10.000ns - clk rise@0.000ns)
-  Data Path Delay:        10.973ns  (logic 7.016ns (63.940%)  route 3.957ns (36.060%))
-  Logic Levels:           12  (CARRY4=6 DSP48E1=1 LUT3=1 LUT4=2 LUT5=2)
+  Requirement:            11.111ns  (clk rise@11.111ns - clk rise@0.000ns)
+  Data Path Delay:        9.194ns  (logic 6.102ns (66.372%)  route 3.092ns (33.628%))
+  Logic Levels:           3  (DSP48E1=1 LUT4=1 LUT6=1)
   Clock Path Skew:        -0.049ns (DCD - SCD + CPR)
-    Destination Clock Delay (DCD):    0.924ns = ( 10.924 - 10.000 ) 
+    Destination Clock Delay (DCD):    0.924ns = ( 12.035 - 11.111 ) 
     Source Clock Delay      (SCD):    0.973ns
     Clock Pessimism Removal (CPR):    0.000ns
   Clock Uncertainty:      0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
@@ -188,70 +142,47 @@ Slack (VIOLATED) :        -0.948ns  (required time - arrival time)
   -------------------------------------------------------------------    -------------------
                          (clock clk rise edge)        0.000     0.000 r  <hidden>
                                                       0.000     0.000 r  clk
-                         net (fo=24365, unset)        0.973     0.973    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/stride_val_reg[3]/C
+                         net (fo=24333, unset)        0.973     0.973    u_accel/memory/clk
+                         FDCE                                         r  u_accel/memory/write_count_reg[4]/C
   -------------------------------------------------------------------    -------------------
-                         FDCE (Prop_fdce_C_Q)         0.478     1.451 f  u_accel/memory/stride_val_reg[3]/Q
-                         net (fo=39, unplaced)        0.839     2.290    u_accel/memory/stride_val_reg_n_0_[3]
-                         LUT4 (Prop_lut4_I1_O)        0.295     2.585 r  u_accel/memory/i___21_i_1/O
-                         net (fo=58, unplaced)        0.535     3.120    u_accel/memory/i___21_i_1_n_0
-                         LUT5 (Prop_lut5_I3_O)        0.124     3.244 r  u_accel/memory/cur_row_base1_i_20/O
-                         net (fo=2, unplaced)         0.460     3.704    u_accel/memory/cur_row_base1_i_20_n_0
-                         LUT3 (Prop_lut3_I2_O)        0.117     3.821 r  u_accel/memory/cur_row_base1_i_12/O
-                         net (fo=2, unplaced)         0.517     4.338    u_accel/memory/cur_row_base1_i_12_n_0
-                         LUT4 (Prop_lut4_I0_O)        0.331     4.669 r  u_accel/memory/cur_row_base1_i_16/O
-                         net (fo=1, unplaced)         0.000     4.669    u_accel/memory/cur_row_base1_i_16_n_0
-                         CARRY4 (Prop_carry4_S[3]_CO[3])
-                                                      0.376     5.045 r  u_accel/memory/cur_row_base1_i_3/CO[3]
-                         net (fo=1, unplaced)         0.000     5.045    u_accel/memory/cur_row_base1_i_3_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117     5.162 r  u_accel/memory/cur_row_base1_i_2/CO[3]
-                         net (fo=1, unplaced)         0.000     5.162    u_accel/memory/cur_row_base1_i_2_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337     5.499 r  u_accel/memory/cur_row_base1_i_1/O[1]
-                         net (fo=2, unplaced)         0.803     6.302    u_accel/memory/cur_row_base1_i_1_n_6
-                         DSP48E1 (Prop_dsp48e1_B[9]_P[1])
-                                                      3.835    10.137 r  u_accel/memory/cur_row_base1/P[1]
-                         net (fo=1, unplaced)         0.803    10.940    u_accel/memory/cur_row_base1_n_104
-                         LUT5 (Prop_lut5_I4_O)        0.124    11.064 r  u_accel/memory/cur_row_base[3]_i_8/O
-                         net (fo=1, unplaced)         0.000    11.064    u_accel/memory/cur_row_base[3]_i_8_n_0
-                         CARRY4 (Prop_carry4_S[1]_CO[3])
-                                                      0.533    11.597 r  u_accel/memory/cur_row_base_reg[3]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.597    u_accel/memory/cur_row_base_reg[3]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117    11.714 r  u_accel/memory/cur_row_base_reg[7]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.714    u_accel/memory/cur_row_base_reg[7]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_O[0])
-                                                      0.232    11.946 r  u_accel/memory/cur_row_base_reg[10]_i_1/O[0]
-                         net (fo=1, unplaced)         0.000    11.946    u_accel/memory/cur_row_base0_in[8]
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[8]/D
+                         FDCE (Prop_fdce_C_Q)         0.478     1.451 r  u_accel/memory/write_count_reg[4]/Q
+                         net (fo=3, unplaced)         0.803     2.254    u_accel/memory/write_count_reg_n_0_[4]
+                         DSP48E1 (Prop_dsp48e1_A[4]_P[8])
+                                                      5.376     7.630 r  u_accel/memory/p_1_out/P[8]
+                         net (fo=1, unplaced)         0.803     8.433    u_accel/memory/p_1_out_n_97
+                         LUT4 (Prop_lut4_I3_O)        0.124     8.557 r  u_accel/memory/feature_c_reg_0_i_46/O
+                         net (fo=3, unplaced)         0.683     9.240    u_accel/memory/feature_c_reg_0_i_46_n_0
+                         LUT6 (Prop_lut6_I5_O)        0.124     9.364 r  u_accel/memory/feature_a_reg_0_i_3/O
+                         net (fo=4, unplaced)         0.803    10.167    u_accel/memory/fa_waddr[8]
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/ADDRARDADDR[12]
   -------------------------------------------------------------------    -------------------
 
-                         (clock clk rise edge)       10.000    10.000 r  <hidden>
-                                                      0.000    10.000 r  clk
-                         net (fo=24365, unset)        0.924    10.924    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[8]/C
-                         clock pessimism              0.000    10.924    <hidden>
-                         clock uncertainty           -0.035    10.889    <hidden>
-                         FDCE (Setup_fdce_C_D)        0.109    10.998    u_accel/memory/cur_row_base_reg[8]
+                         (clock clk rise edge)       11.111    11.111 r  <hidden>
+                                                      0.000    11.111 r  clk
+                         net (fo=24333, unset)        0.924    12.035    u_accel/memory/clk
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/CLKARDCLK
+                         clock pessimism              0.000    12.035    <hidden>
+                         clock uncertainty           -0.035    12.000    <hidden>
+                         RAMB36E1 (Setup_ramb36e1_CLKARDCLK_ADDRARDADDR[12])
+                                                     -0.566    11.434    u_accel/memory/feature_a_reg_0
   -------------------------------------------------------------------
-                         required time                         10.998    <hidden>
-                         arrival time                         -11.946    <hidden>
+                         required time                         11.434    <hidden>
+                         arrival time                         -10.167    <hidden>
   -------------------------------------------------------------------
-                         slack                                 -0.948    <hidden>
+                         slack                                  1.267    <hidden>
 
-Slack (VIOLATED) :        -0.936ns  (required time - arrival time)
-  Source:                 u_accel/memory/stride_val_reg[3]/C
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
-  Destination:            u_accel/memory/cur_row_base_reg[5]/D
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
+Slack (MET) :             1.267ns  (required time - arrival time)
+  Source:                 u_accel/memory/write_count_reg[4]/C
+                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
+  Destination:            u_accel/memory/feature_a_reg_0/ADDRARDADDR[13]
+                            (rising edge-triggered cell RAMB36E1 clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
   Path Group:             clk
   Path Type:              Setup (Max at Slow Process Corner)
-  Requirement:            10.000ns  (clk rise@10.000ns - clk rise@0.000ns)
-  Data Path Delay:        10.961ns  (logic 7.004ns (63.901%)  route 3.957ns (36.099%))
-  Logic Levels:           11  (CARRY4=5 DSP48E1=1 LUT3=1 LUT4=2 LUT5=2)
+  Requirement:            11.111ns  (clk rise@11.111ns - clk rise@0.000ns)
+  Data Path Delay:        9.194ns  (logic 6.102ns (66.372%)  route 3.092ns (33.628%))
+  Logic Levels:           3  (DSP48E1=1 LUT4=1 LUT6=1)
   Clock Path Skew:        -0.049ns (DCD - SCD + CPR)
-    Destination Clock Delay (DCD):    0.924ns = ( 10.924 - 10.000 ) 
+    Destination Clock Delay (DCD):    0.924ns = ( 12.035 - 11.111 ) 
     Source Clock Delay      (SCD):    0.973ns
     Clock Pessimism Removal (CPR):    0.000ns
   Clock Uncertainty:      0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
@@ -264,67 +195,47 @@ Slack (VIOLATED) :        -0.936ns  (required time - arrival time)
   -------------------------------------------------------------------    -------------------
                          (clock clk rise edge)        0.000     0.000 r  <hidden>
                                                       0.000     0.000 r  clk
-                         net (fo=24365, unset)        0.973     0.973    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/stride_val_reg[3]/C
+                         net (fo=24333, unset)        0.973     0.973    u_accel/memory/clk
+                         FDCE                                         r  u_accel/memory/write_count_reg[4]/C
   -------------------------------------------------------------------    -------------------
-                         FDCE (Prop_fdce_C_Q)         0.478     1.451 f  u_accel/memory/stride_val_reg[3]/Q
-                         net (fo=39, unplaced)        0.839     2.290    u_accel/memory/stride_val_reg_n_0_[3]
-                         LUT4 (Prop_lut4_I1_O)        0.295     2.585 r  u_accel/memory/i___21_i_1/O
-                         net (fo=58, unplaced)        0.535     3.120    u_accel/memory/i___21_i_1_n_0
-                         LUT5 (Prop_lut5_I3_O)        0.124     3.244 r  u_accel/memory/cur_row_base1_i_20/O
-                         net (fo=2, unplaced)         0.460     3.704    u_accel/memory/cur_row_base1_i_20_n_0
-                         LUT3 (Prop_lut3_I2_O)        0.117     3.821 r  u_accel/memory/cur_row_base1_i_12/O
-                         net (fo=2, unplaced)         0.517     4.338    u_accel/memory/cur_row_base1_i_12_n_0
-                         LUT4 (Prop_lut4_I0_O)        0.331     4.669 r  u_accel/memory/cur_row_base1_i_16/O
-                         net (fo=1, unplaced)         0.000     4.669    u_accel/memory/cur_row_base1_i_16_n_0
-                         CARRY4 (Prop_carry4_S[3]_CO[3])
-                                                      0.376     5.045 r  u_accel/memory/cur_row_base1_i_3/CO[3]
-                         net (fo=1, unplaced)         0.000     5.045    u_accel/memory/cur_row_base1_i_3_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117     5.162 r  u_accel/memory/cur_row_base1_i_2/CO[3]
-                         net (fo=1, unplaced)         0.000     5.162    u_accel/memory/cur_row_base1_i_2_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337     5.499 r  u_accel/memory/cur_row_base1_i_1/O[1]
-                         net (fo=2, unplaced)         0.803     6.302    u_accel/memory/cur_row_base1_i_1_n_6
-                         DSP48E1 (Prop_dsp48e1_B[9]_P[1])
-                                                      3.835    10.137 r  u_accel/memory/cur_row_base1/P[1]
-                         net (fo=1, unplaced)         0.803    10.940    u_accel/memory/cur_row_base1_n_104
-                         LUT5 (Prop_lut5_I4_O)        0.124    11.064 r  u_accel/memory/cur_row_base[3]_i_8/O
-                         net (fo=1, unplaced)         0.000    11.064    u_accel/memory/cur_row_base[3]_i_8_n_0
-                         CARRY4 (Prop_carry4_S[1]_CO[3])
-                                                      0.533    11.597 r  u_accel/memory/cur_row_base_reg[3]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.597    u_accel/memory/cur_row_base_reg[3]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337    11.934 r  u_accel/memory/cur_row_base_reg[7]_i_1/O[1]
-                         net (fo=1, unplaced)         0.000    11.934    u_accel/memory/cur_row_base0_in[5]
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[5]/D
+                         FDCE (Prop_fdce_C_Q)         0.478     1.451 r  u_accel/memory/write_count_reg[4]/Q
+                         net (fo=3, unplaced)         0.803     2.254    u_accel/memory/write_count_reg_n_0_[4]
+                         DSP48E1 (Prop_dsp48e1_A[4]_P[9])
+                                                      5.376     7.630 r  u_accel/memory/p_1_out/P[9]
+                         net (fo=1, unplaced)         0.803     8.433    u_accel/memory/p_1_out_n_96
+                         LUT4 (Prop_lut4_I3_O)        0.124     8.557 r  u_accel/memory/feature_c_reg_0_i_45/O
+                         net (fo=3, unplaced)         0.683     9.240    u_accel/memory/feature_c_reg_0_i_45_n_0
+                         LUT6 (Prop_lut6_I3_O)        0.124     9.364 r  u_accel/memory/feature_a_reg_0_i_2/O
+                         net (fo=4, unplaced)         0.803    10.167    u_accel/memory/fa_waddr[9]
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/ADDRARDADDR[13]
   -------------------------------------------------------------------    -------------------
 
-                         (clock clk rise edge)       10.000    10.000 r  <hidden>
-                                                      0.000    10.000 r  clk
-                         net (fo=24365, unset)        0.924    10.924    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[5]/C
-                         clock pessimism              0.000    10.924    <hidden>
-                         clock uncertainty           -0.035    10.889    <hidden>
-                         FDCE (Setup_fdce_C_D)        0.109    10.998    u_accel/memory/cur_row_base_reg[5]
+                         (clock clk rise edge)       11.111    11.111 r  <hidden>
+                                                      0.000    11.111 r  clk
+                         net (fo=24333, unset)        0.924    12.035    u_accel/memory/clk
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/CLKARDCLK
+                         clock pessimism              0.000    12.035    <hidden>
+                         clock uncertainty           -0.035    12.000    <hidden>
+                         RAMB36E1 (Setup_ramb36e1_CLKARDCLK_ADDRARDADDR[13])
+                                                     -0.566    11.434    u_accel/memory/feature_a_reg_0
   -------------------------------------------------------------------
-                         required time                         10.998    <hidden>
-                         arrival time                         -11.934    <hidden>
+                         required time                         11.434    <hidden>
+                         arrival time                         -10.167    <hidden>
   -------------------------------------------------------------------
-                         slack                                 -0.936    <hidden>
+                         slack                                  1.267    <hidden>
 
-Slack (VIOLATED) :        -0.930ns  (required time - arrival time)
-  Source:                 u_accel/memory/stride_val_reg[3]/C
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
-  Destination:            u_accel/memory/cur_row_base_reg[7]/D
-                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.000ns period=10.000ns})
+Slack (MET) :             1.267ns  (required time - arrival time)
+  Source:                 u_accel/memory/write_count_reg[4]/C
+                            (rising edge-triggered cell FDCE clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
+  Destination:            u_accel/memory/feature_a_reg_0/ADDRARDADDR[14]
+                            (rising edge-triggered cell RAMB36E1 clocked by clk  {rise@0.000ns fall@5.556ns period=11.111ns})
   Path Group:             clk
   Path Type:              Setup (Max at Slow Process Corner)
-  Requirement:            10.000ns  (clk rise@10.000ns - clk rise@0.000ns)
-  Data Path Delay:        10.955ns  (logic 6.998ns (63.881%)  route 3.957ns (36.119%))
-  Logic Levels:           11  (CARRY4=5 DSP48E1=1 LUT3=1 LUT4=2 LUT5=2)
+  Requirement:            11.111ns  (clk rise@11.111ns - clk rise@0.000ns)
+  Data Path Delay:        9.194ns  (logic 6.102ns (66.372%)  route 3.092ns (33.628%))
+  Logic Levels:           3  (DSP48E1=1 LUT4=1 LUT6=1)
   Clock Path Skew:        -0.049ns (DCD - SCD + CPR)
-    Destination Clock Delay (DCD):    0.924ns = ( 10.924 - 10.000 ) 
+    Destination Clock Delay (DCD):    0.924ns = ( 12.035 - 11.111 ) 
     Source Clock Delay      (SCD):    0.973ns
     Clock Pessimism Removal (CPR):    0.000ns
   Clock Uncertainty:      0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
@@ -337,54 +248,34 @@ Slack (VIOLATED) :        -0.930ns  (required time - arrival time)
   -------------------------------------------------------------------    -------------------
                          (clock clk rise edge)        0.000     0.000 r  <hidden>
                                                       0.000     0.000 r  clk
-                         net (fo=24365, unset)        0.973     0.973    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/stride_val_reg[3]/C
+                         net (fo=24333, unset)        0.973     0.973    u_accel/memory/clk
+                         FDCE                                         r  u_accel/memory/write_count_reg[4]/C
   -------------------------------------------------------------------    -------------------
-                         FDCE (Prop_fdce_C_Q)         0.478     1.451 f  u_accel/memory/stride_val_reg[3]/Q
-                         net (fo=39, unplaced)        0.839     2.290    u_accel/memory/stride_val_reg_n_0_[3]
-                         LUT4 (Prop_lut4_I1_O)        0.295     2.585 r  u_accel/memory/i___21_i_1/O
-                         net (fo=58, unplaced)        0.535     3.120    u_accel/memory/i___21_i_1_n_0
-                         LUT5 (Prop_lut5_I3_O)        0.124     3.244 r  u_accel/memory/cur_row_base1_i_20/O
-                         net (fo=2, unplaced)         0.460     3.704    u_accel/memory/cur_row_base1_i_20_n_0
-                         LUT3 (Prop_lut3_I2_O)        0.117     3.821 r  u_accel/memory/cur_row_base1_i_12/O
-                         net (fo=2, unplaced)         0.517     4.338    u_accel/memory/cur_row_base1_i_12_n_0
-                         LUT4 (Prop_lut4_I0_O)        0.331     4.669 r  u_accel/memory/cur_row_base1_i_16/O
-                         net (fo=1, unplaced)         0.000     4.669    u_accel/memory/cur_row_base1_i_16_n_0
-                         CARRY4 (Prop_carry4_S[3]_CO[3])
-                                                      0.376     5.045 r  u_accel/memory/cur_row_base1_i_3/CO[3]
-                         net (fo=1, unplaced)         0.000     5.045    u_accel/memory/cur_row_base1_i_3_n_0
-                         CARRY4 (Prop_carry4_CI_CO[3])
-                                                      0.117     5.162 r  u_accel/memory/cur_row_base1_i_2/CO[3]
-                         net (fo=1, unplaced)         0.000     5.162    u_accel/memory/cur_row_base1_i_2_n_0
-                         CARRY4 (Prop_carry4_CI_O[1])
-                                                      0.337     5.499 r  u_accel/memory/cur_row_base1_i_1/O[1]
-                         net (fo=2, unplaced)         0.803     6.302    u_accel/memory/cur_row_base1_i_1_n_6
-                         DSP48E1 (Prop_dsp48e1_B[9]_P[1])
-                                                      3.835    10.137 r  u_accel/memory/cur_row_base1/P[1]
-                         net (fo=1, unplaced)         0.803    10.940    u_accel/memory/cur_row_base1_n_104
-                         LUT5 (Prop_lut5_I4_O)        0.124    11.064 r  u_accel/memory/cur_row_base[3]_i_8/O
-                         net (fo=1, unplaced)         0.000    11.064    u_accel/memory/cur_row_base[3]_i_8_n_0
-                         CARRY4 (Prop_carry4_S[1]_CO[3])
-                                                      0.533    11.597 r  u_accel/memory/cur_row_base_reg[3]_i_1/CO[3]
-                         net (fo=1, unplaced)         0.000    11.597    u_accel/memory/cur_row_base_reg[3]_i_1_n_0
-                         CARRY4 (Prop_carry4_CI_O[3])
-                                                      0.331    11.928 r  u_accel/memory/cur_row_base_reg[7]_i_1/O[3]
-                         net (fo=1, unplaced)         0.000    11.928    u_accel/memory/cur_row_base0_in[7]
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[7]/D
+                         FDCE (Prop_fdce_C_Q)         0.478     1.451 r  u_accel/memory/write_count_reg[4]/Q
+                         net (fo=3, unplaced)         0.803     2.254    u_accel/memory/write_count_reg_n_0_[4]
+                         DSP48E1 (Prop_dsp48e1_A[4]_P[10])
+                                                      5.376     7.630 r  u_accel/memory/p_1_out/P[10]
+                         net (fo=1, unplaced)         0.803     8.433    u_accel/memory/p_1_out_n_95
+                         LUT4 (Prop_lut4_I3_O)        0.124     8.557 r  u_accel/memory/feature_c_reg_0_i_42/O
+                         net (fo=3, unplaced)         0.683     9.240    u_accel/memory/feature_c_reg_0_i_42_n_0
+                         LUT6 (Prop_lut6_I3_O)        0.124     9.364 r  u_accel/memory/feature_a_reg_0_i_1/O
+                         net (fo=4, unplaced)         0.803    10.167    u_accel/memory/fa_waddr[10]
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/ADDRARDADDR[14]
   -------------------------------------------------------------------    -------------------
 
-                         (clock clk rise edge)       10.000    10.000 r  <hidden>
-                                                      0.000    10.000 r  clk
-                         net (fo=24365, unset)        0.924    10.924    u_accel/memory/clk
-                         FDCE                                         r  u_accel/memory/cur_row_base_reg[7]/C
-                         clock pessimism              0.000    10.924    <hidden>
-                         clock uncertainty           -0.035    10.889    <hidden>
-                         FDCE (Setup_fdce_C_D)        0.109    10.998    u_accel/memory/cur_row_base_reg[7]
+                         (clock clk rise edge)       11.111    11.111 r  <hidden>
+                                                      0.000    11.111 r  clk
+                         net (fo=24333, unset)        0.924    12.035    u_accel/memory/clk
+                         RAMB36E1                                     r  u_accel/memory/feature_a_reg_0/CLKARDCLK
+                         clock pessimism              0.000    12.035    <hidden>
+                         clock uncertainty           -0.035    12.000    <hidden>
+                         RAMB36E1 (Setup_ramb36e1_CLKARDCLK_ADDRARDADDR[14])
+                                                     -0.566    11.434    u_accel/memory/feature_a_reg_0
   -------------------------------------------------------------------
-                         required time                         10.998    <hidden>
-                         arrival time                         -11.928    <hidden>
+                         required time                         11.434    <hidden>
+                         arrival time                         -10.167    <hidden>
   -------------------------------------------------------------------
-                         slack                                 -0.930    <hidden>
+                         slack                                  1.267    <hidden>
 
 
 

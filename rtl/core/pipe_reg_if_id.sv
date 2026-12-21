@@ -16,22 +16,27 @@ module pipe_reg_if_id (
   output logic        id_valid
 );
 
+  // Split id_valid (cleared on flush) from datapath (stall-only CE) to cut flush fanout
+  // from 97 FFs to 1 FF; pipe_reg_id_ex gates all side-effect controls with id_valid.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      id_pc        <= 32'h0;
-      id_pc_plus4  <= 32'h0;
-      id_inst      <= 32'h00000013;
-      id_valid     <= 1'b0;
+      id_valid <= 1'b0;
     end else if (flush) begin
-      id_pc        <= 32'h0;
-      id_pc_plus4  <= 32'h0;
-      id_inst      <= 32'h00000013;
-      id_valid     <= 1'b0;
+      id_valid <= 1'b0;
     end else if (!stall) begin
-      id_pc        <= if_pc;
-      id_pc_plus4  <= if_pc_plus4;
-      id_inst      <= if_inst;
-      id_valid     <= 1'b1;
+      id_valid <= 1'b1;
+    end
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      id_pc       <= 32'h0;
+      id_pc_plus4 <= 32'h0;
+      id_inst     <= 32'h00000013;
+    end else if (!stall) begin
+      id_pc       <= if_pc;
+      id_pc_plus4 <= if_pc_plus4;
+      id_inst     <= if_inst;
     end
   end
 

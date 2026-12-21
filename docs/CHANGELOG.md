@@ -103,7 +103,7 @@
 ### GS-04 — Accelerator-Specific Hardware Performance Monitoring Completed
 - **Date:** 2026-12-21
 - **Files Created / Modified:**
-  - `rtl/accelerator/accel_perf_mon.sv` (new 32-bit saturating HPMU with sticky overflow flags in `PERF_CTRL[15:8]`, `EN`/`CLR`/`AUTO_CLR_ON_START`, and strictly partitioned non-overlapping counters: `exec_cycles == mac_active + pe_idle` and `pe_idle == pool_active + mem_stall`, plus `dma_active`, `dma_stall`, `overlap_cycles`, and `infer_count`)
+  - `rtl/accelerator/accel_perf_mon.sv` (new 32-bit saturating HPMU with sticky overflow flags in `PERF_CTRL[16:8]`, `EN`/`CLR`/`AUTO_CLR_ON_START`, and strictly partitioned non-overlapping counters: `exec_cycles == mac_active + pe_idle` and `pe_idle == pool_active + mem_stall`, plus `dma_active`, `dma_stall`, `overlap_cycles`, and `infer_count`)
   - `rtl/accelerator/accel_top.sv` (mapped `PERF_CTRL..PERF_DMA_ACTIVE` at free offsets `0x40..0x64` inside `0x8000_1000..0x8000_10FF`)
   - `rtl/accelerator/accel_adapter.sv` (fixed GS-00 audit bug: `ADAPTER_STATUS[1]` `busy` now reflects `state != ST_IDLE` instead of hardcoded `1'b0`)
   - `rtl/soc/riscv_cnn_soc_top.sv` (wired `dma_busy_in` and `dma_stall_in` from `soc_dma` into `accel_top`)
@@ -169,7 +169,36 @@
 - **Remaining Pending Items (Honestly Documented):**
   - Physical Digilent Nexys A7-100T board validation & board power measurement (no hardware board connected).
   - Optional 1-stage pipelining of `mem_ctrl` `PLAN` (`-0.470 ns` @ 100 MHz for `N=4`) and RV32I branch-forwarding path (`-0.976 ns` @ 100 MHz for `N=8`) if strict 100 MHz closure is desired (both close cleanly at 90 MHz today).
-- **Local Commit Hash:** Recorded as the final GS-07 commit on `feature/scalable-int8-soc` (`git log -1`).
+- **Local Commit Hash:** `b85d413`
+
+### GS-08 — Final Independent Engineering Sign-Off, 90.001 MHz Timing Closure & Repo Cleanup
+- **Date:** 2026-12-22
+- **Timing Closure Optimization & Signoff (Vivado v2026.1, `xc7a100tcsg324-1`, OOC):**
+  - Applied three zero-cycle-penalty RTL optimizations:
+    - `rtl/accelerator/mem_ctrl.sv`: pipelined `plan_in_y_q`, `plan_in_x_q`, `plan_row_start_in_x_q` in `PLAN` → moved `DSP48E1` multiply into `LOAD_W` cycle 0 (`+1` DSP slice, `0` extra cycles).
+    - `rtl/core/pipe_reg_id_ex.sv`: split 7 flushable control bits (gated by `id_valid`) from stall-only datapath FFs (`flush_id_ex` fanout **192 → 7**).
+    - `rtl/core/pipe_reg_if_id.sv`: split `id_valid` (1 flushable FF) from stall-only `id_pc`/`id_pc_plus4`/`id_inst`.
+  - **100.00 MHz Trial Result (not closed):** Completely eliminated both `mem_ctrl` `plan_in_y * row_pitch` DSP path and `pipe_reg_id_ex/CE` (`fo=192`); TNS dropped **2.4×** on `N=4` (`-37.276 → -15.781 ns`, `117/50,643` fail, `WNS=-0.577 ns`, `WHS=+0.104 ns`, `THS=0.000 ns`) and **5.1×** on `N=8` (`-226.660 → -44.379 ns`, `192/69,461` fail, `WNS=-0.674 ns`, `WHS=+0.097 ns`, `THS=0.000 ns`). Remaining paths sit in `rv32i_core` forwarding/ALU/branch and combinational `dmem -> soc_dma` (left untouched to avoid core redesign).
+  - **Verified Closed 90.001 MHz (`11.111 ns`) Post-Route Signoff:**
+    - `soc_n4_ooc`: **MET** — `WNS=+0.227 ns`, `TNS=0.000 ns` (`0/50,643`), `WHS=+0.135 ns`, `THS=0.000 ns` (`0/50,643`), `WPWS=+4.305 ns`, `TPWS=0.000 ns`, `14,974` LUTs (23.62%), `12,908` FFs, `80` BRAM (59.26%), `33` DSP48E1, `0` latches, `21,831/21,831` nets routed (`0` errors), vectorless est. power `0.304 W` (**NOT measured**).
+    - `soc_n8_ooc`: **MET** — `WNS=+0.172 ns`, `TNS=0.000 ns` (`0/69,461`), `WHS=+0.097 ns`, `THS=0.000 ns` (`0/69,461`), `WPWS=+4.305 ns`, `TPWS=0.000 ns`, `18,342` LUTs (28.93%), `16,890` FFs, **`16` BRAM (11.85%)**, `89` DSP48E1, `0` latches, `29,592/29,592` nets routed (`0` errors), vectorless est. power `0.301 W` (**NOT measured**).
+- **Repository Cleanliness:**
+  - Verified byte-for-byte SHA-256 identity and removed **100 redundant duplicate files (340.0 KB)** under `vectors/upgraded/n{4,8}/samples/*/` (`weights.hex`, `biases.hex`, `instructions.hex`, `layer_configs.json`, `quantization.json`); updated `ml/quantize_export.py`, `ml/golden_model.py` (parent fallback), and `tb/accel_unit/tb_scalable_cnn.sv` (`MODEL_DIR`). Original baseline `vectors/mnist_rtl_subset/` preserved untouched.
+  - Updated `.gitignore` to also ignore `*.bit`, `*.bin`, `*.ltx`.
+- **Performance, Utilization & Efficiency Audit (`1 MAC = 2 OPs`, verified `90.001 MHz`, exact `173,264` logical MACs):**
+  - Peak theoretical: `N=4` `1.440 GMAC/s (2.880 GOPS)` | `N=8` `5.760 GMAC/s (11.520 GOPS)`.
+  - Effective logical (Accel / E2E): `N=4` `289.7 / 283.4 MMAC/s (0.579 / 0.567 GOPS)` | `N=8` `547.6 / 512.0 MMAC/s (1.095 / 1.024 GOPS)`.
+  - Wavefront active (`MAC_ACTIVE / EXEC`) vs. true logical PE util (Full CNN / unpadded `Conv2`): `N=4` `39.87%` vs `20.12% / 44.22%` | `N=8` `31.31%` vs `9.51% / 32.67%`.
+  - E2E latency & throughput @ `90.001 MHz`: `N=4` `55,034 cyc = 611.48 µs` (`1,635.4 inf/s`, `1.47×` vs baseline `80,874 cyc`) | `N=8` `30,458 cyc = 338.42 µs` (`2,954.9 inf/s`, `2.66×` E2E / `1.89×` accel).
+  - Est. energy/inf (E2E, vectorless, **NOT measured**): `N=4` `185.9 µJ/inf` | `N=8` `101.9 µJ/inf`.
+  - Resource efficiency (E2E @ `90.001 MHz`): `N=4` `109.2 inf/s/kLUT · 20.4 inf/s/BRAM · 49.6 inf/s/DSP` | `N=8` `161.1 inf/s/kLUT · 184.7 inf/s/BRAM · 33.2 inf/s/DSP`.
+- **Independent Verification Results:**
+  - `python -u run_all.py --rebuild`: **91 / 91 PASS (0 FAIL)** in **173.81 s** (identical cycle counts; hardened `run_all.py` to reject `"FAIL"` alongside `"PASS"`).
+  - `scripts/run_mnist_benchmark.py --samples 10` (all 3 configs): **300 / 300 bit-exact output logits** (`baseline N=4`: 10/10 exact, 10/10 labels, 55,034 cyc; `upgraded N=4`: 10/10 exact, 9/10 labels, 55,034 cyc; `upgraded N=8`: 10/10 exact, 9/10 labels, 30,458 cyc).
+  - `ml/golden_model.py`: **11/11** baseline + **20/20** deduplicated upgraded sample dirs bit-exact across 5 layers; verified `include_usps_train=false`, `seed=42`, checkpoint SHA-256 match (`7e5610b24c8aaef7...`), and zero `N=4`/`N=8` accuracy drift across all 14 evaluation sets.
+- **Files Modified / Removed (GS-08):** `.gitignore`, `README.md`, `regression_results.json`, `rtl/accelerator/mem_ctrl.sv`, `rtl/accelerator/accel_perf_mon.sv` (comment `[16:8]`), `rtl/core/pipe_reg_id_ex.sv`, `rtl/core/pipe_reg_if_id.sv`, `ml/quantize_export.py`, `ml/golden_model.py`, `tb/accel_unit/tb_scalable_cnn.sv`, `tb/integration/tb_dma_overlap.sv` (label `wavefront_active=`), `run_all.py`, `fpga/reports/soc_n4_ooc/*`, `fpga/reports/soc_n8_ooc/*`, `docs/ARCHITECTURE.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/FPGA_RESULTS.md`, `docs/VERIFICATION.md`, `docs/CHANGELOG.md`, and 100 duplicate files removed under `vectors/upgraded/n{4,8}/samples/*/`.
+- **Remaining Limitations:** Physical Nexys A7-100T board validation & board power measurement pending; vectorless power/energy estimates only; strict 100.00 MHz not closed without core/`dmem` redesign (`90.001 MHz` verified closed); legacy 10-sample subset sample `#18` (`3→2`); EMNIST Digits not downloaded; `tb_riscv_cnn_soc.sv` backdoor-loads weights/biases/instructions.
+- **Local Commit Hash:** Recorded as the final GS-08 commit on `feature/scalable-int8-soc` (`git log -1`).
 
 ---
 

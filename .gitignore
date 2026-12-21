@@ -26,8 +26,11 @@ clockInfo.txt
 *.backup.log
 hd_visual/
 
-# Vivado intermediate checkpoints
+# Vivado intermediate checkpoints and generated bitstreams
 *.dcp
+*.bit
+*.bin
+*.ltx
 
 # OS and Editor artifacts
 .DS_Store

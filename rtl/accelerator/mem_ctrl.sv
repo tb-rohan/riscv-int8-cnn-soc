@@ -174,6 +174,9 @@ module mem_ctrl import cnn_pkg::*; (
   logic signed [11:0] plan_in_y;
   logic signed [11:0] plan_in_x;
   logic signed [11:0] plan_row_start_in_x;
+  logic signed [11:0] plan_in_y_q;
+  logic signed [11:0] plan_in_x_q;
+  logic signed [11:0] plan_row_start_in_x_q;
   logic signed [15:0] plan_row_base;
   logic signed [15:0] plan_x_offset;
   logic signed [15:0] plan_row_start_x_offset;
@@ -224,9 +227,9 @@ module mem_ctrl import cnn_pkg::*; (
                         {1'b0, tile_origin_x}) + $signed({1'b0, kx_count}) - $signed({1'b0, cfg.pad});
     plan_row_start_in_x = $signed({1'b0, kx_count}) - $signed({1'b0, cfg.pad});
 
-    plan_row_base = plan_in_y * $signed({1'b0, row_pitch}) + $signed({1'b0, icg_count});
-    plan_x_offset = plan_in_x * $signed({1'b0, in_c_groups_reg});
-    plan_row_start_x_offset = plan_row_start_in_x * $signed({1'b0, in_c_groups_reg});
+    plan_row_base = plan_in_y_q * $signed({1'b0, row_pitch}) + $signed({1'b0, icg_count});
+    plan_x_offset = plan_in_x_q * $signed({1'b0, in_c_groups_reg});
+    plan_row_start_x_offset = plan_row_start_in_x_q * $signed({1'b0, in_c_groups_reg});
 
     if (stream_x >= out_w_minus_1_reg) begin
       next_in_y = cur_in_y + $signed({1'b0, stride_val});
@@ -479,6 +482,9 @@ module mem_ctrl import cnn_pkg::*; (
       cur_in_x <= '0;
       cur_in_y <= '0;
       reg_row_start_in_x <= '0;
+      plan_in_y_q <= '0;
+      plan_in_x_q <= '0;
+      plan_row_start_in_x_q <= '0;
       cur_row_base <= '0;
       cur_x_offset <= '0;
       reg_row_start_x_offset <= '0;
@@ -645,9 +651,9 @@ module mem_ctrl import cnn_pkg::*; (
           cur_in_y <= plan_in_y;
           cur_in_x <= plan_in_x;
           reg_row_start_in_x <= plan_row_start_in_x;
-          cur_row_base <= plan_row_base;
-          cur_x_offset <= plan_x_offset;
-          reg_row_start_x_offset <= plan_row_start_x_offset;
+          plan_in_y_q <= plan_in_y;
+          plan_in_x_q <= plan_in_x;
+          plan_row_start_in_x_q <= plan_row_start_in_x;
 
           state <= LOAD_W;
         end
@@ -655,6 +661,11 @@ module mem_ctrl import cnn_pkg::*; (
           w_load_en <= 1'b1;
           w_load_row <= load_count[N_W-1:0];
           stream_pipe_valid <= 1'b0;
+          if (load_count == '0) begin
+            cur_row_base <= plan_row_base;
+            cur_x_offset <= plan_x_offset;
+            reg_row_start_x_offset <= plan_row_start_x_offset;
+          end
           if (zero_input_channels) begin
             w_load_row <= '0;
             stream_count <= '0;

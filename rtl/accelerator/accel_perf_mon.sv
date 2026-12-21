@@ -5,7 +5,7 @@
  * Description: Hardware Performance Monitoring Unit for the INT8 CNN Accelerator.
  *
  * All counters are 32-bit saturating (clamp at 32'hFFFF_FFFF with sticky
- * overflow flag in perf_ctrl[15:8]). Counters are reset by !rst_n, by writing
+ * overflow flag in perf_ctrl[16:8]). Counters are reset by !rst_n, by writing
  * CLR=1 (perf_ctrl[1]), or on start_pulse when AUTO_CLR_ON_START=1 (perf_ctrl[2]).
  *
  * Conservation Invariants (when enabled and not saturated):
