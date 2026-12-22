@@ -59,6 +59,13 @@ module tb_soc_dma;
     .m_accel_wdata(m_accel_wdata),
     .m_accel_wstrb(m_accel_wstrb),
     .m_accel_stall(m_accel_stall),
+    .m_stream_valid(),
+    .m_stream_addr(),
+    .m_stream_wdata(),
+    .m_stream_last(),
+    .stage_ready  (1'b0),
+    .dma_stream_active(),
+    .dma_stall_out(),
     .dma_irq      (dma_irq),
     .dma_busy     (dma_busy)
   );

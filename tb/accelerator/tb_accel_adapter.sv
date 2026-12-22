@@ -97,6 +97,13 @@ module tb_accel_adapter;
     .s_axil_rresp  (rresp),
     .s_axil_rvalid (slave_rvalid),
     .s_axil_rready (rready),
+    .dma_stream_valid(1'b0),
+    .dma_stream_addr (14'd0),
+    .dma_stream_wdata(32'd0),
+    .dma_stream_last (1'b0),
+    .dma_busy_in     (1'b0),
+    .dma_stall_in    (1'b0),
+    .dma_stage_ready (),
     .irq           (accel_irq)
   );
 

@@ -1,106 +1,28 @@
-# System Memory Map: Pipelined RISC-V Processor
+# System Memory Map: Scalable RISC-V + INT8 CNN SoC
 
-> **Mandatory Hardware Disclaimer**  
-> *This project was validated using software-based RTL simulation and FPGA toolchain flows. No physical FPGA board was used for hardware testing.*
+> **Authoritative Pointer:** For bit-level register definitions (including `soc_dma`, `accel_top`, and `accel_perf_mon` `0x8000_1040..0x8000_1064`), see [REGISTER_MAP.md](REGISTER_MAP.md).
 
-This document specifies the complete physical memory address layout, peripheral base addresses, and register offsets for the Standalone RV32I Processor.
+## Global Address Decoding (`rtl/interconnect/bus_interconnect.sv`)
 
----
-
-## 1. Global Memory Address Map
-
-The SoC implements a 32-bit unified physical memory address space partitioned into distinct memory and memory-mapped I/O (MMIO) regions:
-
-| Address Range | Size | Access | Target Device | Description |
+| Address Range | Size | Access | Target Module | Notes |
 | :--- | :---: | :---: | :--- | :--- |
-| `0x0000_0000 - 0x0000_3FFF` | 16 KB | R/W | `imem` (Instruction RAM) | Dual-ported synchronous RAM storing CPU firmware instructions |
-| `0x0000_4000 - 0x0000_7FFF` | 16 KB | R/W | `dmem` (Data RAM) | Dual-ported synchronous RAM storing stack, global variables, and DMA buffers |
-| `0x0000_8000 - 0x7FFF_FFFF` | ~2 GB | - | Unmapped | Reserved for system expansion |
-| `0x8000_0000 - 0x8000_001F` | 32 B | R/W | `host_interface` | Interactive testbench communication & command dispatch registers |
-| `0x8000_0020 - 0x8000_003F` | 32 B | R/W | `timer` / HPMU | 64-bit system cycle timer & hardware performance monitoring counters |
-| `0x8000_0040 - 0x8000_005F` | 32 B | R/W | `uart_lite` | Non-blocking UART transmitter and receiver registers |
-| `0x8000_0060 - 0x8000_0FFF` | ~4 KB | - | Unmapped | Peripheral region reserve |
-| `0x8000_1000 - 0x8000_103F` | 64 B | R/W | `accel_adapter` | Memory-mapped control and data window for INT8 CNN Accelerator |
-| `0x8000_1040 - 0xFFFF_FFFF` | ~2 GB | - | Unmapped | Reserved for external memory/accelerators |
+| `0x0000_0000 - 0x0000_3FFF` | 16 KB | R/W | `imem.sv` | Instruction memory (RV32I firmware) |
+| `0x0000_4000 - 0x0000_7FFF` | 16 KB | R/W | `dmem.sv` | Data memory (`BUF_IMAGE = 0x5000`, `BUF_SCORES = 0x7000`, stack top `0x7FF0`); CPU stalls only if accessing DMEM while `dma_busy=1` |
+| `0x8000_0000 - 0x8000_001F` | 32 B | R/W | `host_interface.sv` | Host command/result mailbox |
+| `0x8000_0020 - 0x8000_003F` | 32 B | R/W | `timer.sv` | 64-bit cycle counter + CPU HPMU |
+| `0x8000_0040 - 0x8000_005F` | 32 B | R/W | `uart_lite.sv` | Character debug TX/status |
+| `0x8000_0060 - 0x8000_007F` | 32 B | R/W | `soc_dma.sv` | Autonomous streaming DMA (`s_addr[3:2]` decode) |
+| `0x8000_1000 - 0x8000_10FF` | 256 B | R/W | `accel_adapter.sv` → `accel_top.sv` | Control (`0x00..0x30`) + Perf Monitor (`0x40..0x64`) |
+| All other addresses | — | — | Unmapped | Returns `0x0000_0000`, zero stall |
 
----
+## On-Chip Accelerator Memory Sizing (`rtl/accelerator/cnn_pkg.sv`)
 
-## 2. Peripheral Subsystem Address Breakdown
+Total byte capacity is held constant across `N=4` and `N=8`:
 
-### 2.1 Host Interface (`0x8000_0000 - 0x8000_001F`)
-
-Used by the simulation testbench and interactive host scripts to inject operational commands and retrieve CPU status.
-
-| Address | Register Name | Access | Reset Value | Description |
-| :--- | :--- | :---: | :---: | :--- |
-| `0x8000_0000` | `HOST_CTRL` | R/W | `0x0000_0000` | [0] Request Start, [1] Done Acknowledge, [15:8] Command Opcode |
-| `0x8000_0004` | `HOST_OP_A` | R/W | `0x0000_0000` | Operand A (32-bit signed integer) |
-| `0x8000_0008` | `HOST_OP_B` | R/W | `0x0000_0000` | Operand B (32-bit signed integer) |
-| `0x8000_000C` | `HOST_RESULT` | R/W | `0x0000_0000` | Operation primary result (lower 32 bits) |
-| `0x8000_0010` | `HOST_RESULT_HI`| R/W | `0x0000_0000` | Secondary result (high 32 bits for Mul, remainder for Div) |
-| `0x8000_0014` | `HOST_STATUS` | R/W | `0x0000_0000` | Operation status flag (0=IDLE, 1=BUSY, 2=PASS, 3=FAIL) |
-
----
-
-### 2.2 Timer & Hardware Performance Monitoring Unit (HPMU) (`0x8000_0020 - 0x8000_003F`)
-
-Provides real-time cycle counting, elapsed time measurements, and hardware microarchitectural profiling event counters.
-
-| Address | Register Name | Access | Reset Value | Description |
-| :--- | :--- | :---: | :---: | :--- |
-| `0x8000_0020` | `CYCLES_LO` | R/W | `0x0000_0000` | Lower 32 bits of 64-bit free-running system cycle counter |
-| `0x8000_0024` | `CYCLES_HI` | R/W | `0x0000_0000` | Upper 32 bits of 64-bit free-running system cycle counter |
-| `0x8000_0028` | `INSTRET` | R/W | `0x0000_0000` | Retired instruction count (increments on valid WB commit) |
-| `0x8000_002C` | `LOAD_USE_STALLS`| R/W | `0x0000_0000` | Load-use hazard pipeline stalls counter |
-| `0x8000_0030` | `BRANCH_FLUSHES` | R/W | `0x0000_0000` | Pipeline flushes incurred from taken branches and jumps |
-| `0x8000_0034` | `BUS_STALLS` | R/W | `0x0000_0000` | Pipeline stall cycles incurred from multi-cycle bus transactions |
-
----
-
-### 2.3 UART Lite Interface (`0x8000_0040 - 0x8000_005F`)
-
-Provides terminal communication logging and ASCII text streaming.
-
-| Address | Register Name | Access | Reset Value | Description |
-| :--- | :--- | :---: | :---: | :--- |
-| `0x8000_0040` | `UART_TX_DATA` | W | - | Write character to transmit (bits [7:0]) |
-| `0x8000_0044` | `UART_STATUS` | R | `0x0000_0001` | [0] TX Ready (1=ready, 0=busy), [1] RX Data Valid |
-| `0x8000_0048` | `UART_RX_DATA` | R | `0x0000_0000` | Read received character (bits [7:0]) |
-
----
-
-### 2.4 INT8 CNN Accelerator MMIO Interface (`0x8000_1000 - 0x8000_103F`)
-
-Translates 32-bit single-cycle processor bus operations into standard AXI4-Lite handshakes driving the INT8 accelerator core.
-
-| Address | Register Name | Access | Reset Value | Description |
-| :--- | :--- | :---: | :---: | :--- |
-| `0x8000_1000` | `ACCEL_CTRL` | R/W | `0x0000_0000` | [0] Start Layer, [1] Soft Reset, [2] Auto-Restart |
-| `0x8000_1004` | `ACCEL_STATUS` | R | `0x0000_0000` | [0] Busy, [1] Layer Done, [2] Error, [3] Timeout |
-| `0x8000_1008` | `ACCEL_CAP` | R | `0x0104_0408` | Version 1.0, 4x4 Systolic Array, 8-bit precision |
-| `0x8000_100C` | `ACCEL_CFG_LAYER` | R/W | `0x0000_0000` | [2:0] Layer Type (0=CONV, 1=MAXPOOL, 2=FC) |
-| `0x8000_1010` | `ACCEL_SRC_ADDR` | R/W | `0x0000_0000` | Input feature map / tensor base address |
-| `0x8000_1014` | `ACCEL_DST_ADDR` | R/W | `0x0000_0000` | Output activation destination address |
-| `0x8000_1018` | `ACCEL_WEIGHT_ADDR`| R/W | `0x0000_0000` | Weight tensor base address |
-| `0x8000_101C` | `ACCEL_BIAS_ADDR` | R/W | `0x0000_0000` | Bias tensor base address |
-| `0x8000_1020` | `ACCEL_DIM_IN` | R/W | `0x0000_0000` | [15:0] Input channels, [31:16] Input spatial width |
-| `0x8000_1024` | `ACCEL_DIM_OUT` | R/W | `0x0000_0000` | [15:0] Output channels, [31:16] Output spatial width |
-| `0x8000_1028` | `ACCEL_POST_SCALE` | R/W | `0x0000_0001` | Fixed-point quantization scaling multiplier |
-| `0x8000_102C` | `ACCEL_POST_SHIFT` | R/W | `0x0000_0000` | Right-shift arithmetic factor for requantization |
-| `0x8000_1030` | `ACCEL_PERF_CYCLES`| R | `0x0000_0000` | Accelerator hardware cycle counter for current layer |
-
----
-
-## 3. Bus Decoding & Address Multiplexing Logic
-
-Address routing is implemented combinatorially in `bus_interconnect.sv`:
-
-```systemverilog
-assign sel_dmem  = (addr >= 32'h0000_4000) && (addr <= 32'h0000_7FFF);
-assign sel_host  = (addr >= 32'h8000_0000) && (addr <= 32'h8000_001F);
-assign sel_timer = (addr >= 32'h8000_0020) && (addr <= 32'h8000_003F);
-assign sel_uart  = (addr >= 32'h8000_0040) && (addr <= 32'h8000_005F);
-assign sel_accel = (addr >= 32'h8000_1000) && (addr <= 32'h8000_103F);
-```
-
-Whenever an access targets `sel_accel`, the adapter asserts `dmem_stall` if the underlying AXI-Lite transaction requires wait states, which pauses the CPU pipeline until the AXI transaction handshake completes. If an unmapped peripheral address is accessed, the interconnect responds with zero and does not stall the CPU.
+| Buffer | Capacity | `N=4` Organization | `N=8` Organization | FPGA Inference (Vivado 2026.1) |
+| :--- | :---: | :---: | :---: | :--- |
+| `weights` | 16 KB | `4,096 × 32-bit` | `2,048 × 64-bit` | Block RAM (`ram_style="block"`) |
+| `feature_a` | 16 KB | `4,096 × 32-bit` | `2,048 × 64-bit` | Block RAM (3-bank ring bank 0) |
+| `feature_b` | 16 KB | `4,096 × 32-bit` | `2,048 × 64-bit` | Block RAM (3-bank ring bank 1) |
+| `feature_c` | 16 KB | `4,096 × 32-bit` | `2,048 × 64-bit` | Block RAM (3-bank ring bank 2, concurrent DMA staging) |
+| `biases` | 4 KB | `256 × 128-bit` | `128 × 256-bit` | Distributed RAM / Registers |

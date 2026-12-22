@@ -108,13 +108,21 @@ module ctrl_unit import cnn_pkg::*; (
         end
         DONE: begin
           done <= 1'b1;
-          if (start)
-            state <= IDLE;
+          if (start) begin
+            pc    <= '0;
+            done  <= 1'b0;
+            err   <= 1'b0;
+            state <= FETCH;
+          end
         end
         ERR: begin
           err <= 1'b1;
-          if (start)
-            state <= IDLE;
+          if (start) begin
+            pc    <= '0;
+            done  <= 1'b0;
+            err   <= 1'b0;
+            state <= FETCH;
+          end
         end
         default: state <= IDLE;
       endcase

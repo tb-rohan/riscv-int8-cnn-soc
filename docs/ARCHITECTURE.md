@@ -1,7 +1,7 @@
 # System Architecture: Integrated RISC-V CPU + INT8 CNN Accelerator SoC
 
 > **Mandatory Hardware Disclaimer**
-> *This project was developed and validated entirely using cycle-accurate RTL simulation (Icarus Verilog v12.0) and AMD Vivado 2026.1 FPGA synthesis and implementation targeting the Artix-7 `xc7a100tcsg324-1`. A complete physical top wrapper (`riscv_cnn_soc_fpga_top.sv`) and master pinout constraint file (`fpga_soc/constraints/riscv_cnn_soc_nexys_a7.xdc`) are provided for the Digilent Nexys A7-100T development board.*
+> *This project was validated using cycle-accurate RTL simulation (Icarus Verilog v12.0), Verilator v5.050 lint, and AMD Vivado v2026.1 post-route implementation targeting Artix-7 `xc7a100tcsg324-1` (**timing-closed @ 90.001 MHz**). A board wrapper (`rtl/soc/riscv_cnn_soc_fpga_top.sv`) and constraints (`fpga/constraints/riscv_cnn_soc_nexys_a7.xdc`) are provided for the Digilent Nexys A7-100T; **no physical board was connected**.*
 
 This document provides a comprehensive technical specification of the processor microarchitecture, memory subsystem, bus interconnect, streaming DMA engine, accelerator adapter, systolic array compute engine, physical board wrapper, and hardware-software co-design interfaces.
 
@@ -45,7 +45,7 @@ The System-on-Chip (SoC) integrates a 5-stage pipelined RV32I processor core wit
 |                                                          | AXI4-Lite                              |
 |                                                          v                                        |
 |                                                +-------------------+                              |
-|                                                |     accel_top     | (4x4 INT8 Systolic Array)    |
+|                                                |     accel_top     | (4x4 / 8x8 INT8 Systolic)  |
 |                                                +-------------------+                              |
 +---------------------------------------------------------------------------------------------------+
 ```
@@ -154,8 +154,8 @@ The accelerator (`accel_top.sv`) contains four primary hardware blocks:
                       |                   v                   |
                       |   +---------------+---------------+   |
                       |   |          pe_array             |   |
-                      |   |  - 4x4 Systolic Array (16 PEs)|   |
-                      |   |  - 16 INT8 MACs / cycle       |   |
+                      |   |  - 4x4/8x8 Systolic (16/64 PEs) |   |
+                      |   |  - 16 or 64 INT8 MACs / cycle |   |
                       |   +---------------+---------------+   |
                       |                   | (INT32 accum)     |
                       |                   v                   |
@@ -177,7 +177,7 @@ The accelerator (`accel_top.sv`) contains four primary hardware blocks:
   - Accumulates incoming partial sum: $P_{\text{out}} \leftarrow P_{\text{in}} + (A_{\text{int8}} \times W_{\text{int8}})$.
   - Systolic forwarding: registers feature map activations horizontally to the right neighbor PE each clock cycle, while partial sums stream vertically down to the bottom neighbor PE.
 - **Array Architecture**:
-  - $4 \times 4$ 2D mesh of 16 PEs performing 16 multiply-accumulate (MAC) operations per clock cycle in a **Weight-Stationary (WS)** dataflow.
+  - Parameterized `N×N` 2D mesh (`CNN_ARRAY_N = 4` → 16 PEs, or `8` → 64 PEs) in a **Weight-Stationary (WS)** dataflow.
   - Weights are preloaded into PE registers via `w_load_en` and held stationary during tile computation.
   - Skewed input registers synchronize activation wavefront propagation across rows, and deskew registers realign partial sum outputs exiting columns.
 
@@ -191,7 +191,8 @@ The accelerator (`accel_top.sv`) contains four primary hardware blocks:
 ## 5. Accelerator MMIO-to-AXI-Lite Adapter (`accel_adapter.sv`)
 
 Acts as the communication bridge between the single-cycle CPU data bus and the pipelined accelerator core:
-- **Capability Register (`0x08`)**: Reports `32'h01040408` (Major Version 1.0, 4x4 array, 8-bit precision).
+- **Capability Register (`0x08`)**: Reports dynamic `CAP_ID` — `32'h0104_0408` (`N=4`, 16 PEs) or `32'h0108_0808` (`N=8`, 64 PEs).
+- **Performance Monitor (`0x40..0x64`)**: `accel_perf_mon.sv` exposes 32-bit saturating counters with sticky overflow flags in `PERF_CTRL[16:8]`.
 - **Adapter Status & Watchdog Register (`0x0C`)**:
   - Bit `[0]`: `timeout_err` (Sticky bus transaction timeout; write 1 to clear).
   - Bit `[1]`: `busy` (Active AXI transaction state).
@@ -206,9 +207,11 @@ Acts as the communication bridge between the single-cycle CPU data bus and the p
 
 To eliminate the software overhead of manual CPU store loops for tensor transfer, the SoC includes a dedicated streaming Direct Memory Access (DMA) engine:
 - **Burst Acceleration**: Reads consecutive 32-bit words from DMEM (`0x0000_4000 - 0x0000_7FFF`) and streams them into the accelerator's auto-incrementing data port.
-- **Cycle Efficiency**: Streams the 784-byte (196-word) MNIST input tensor in **~400 clock cycles**, compared to **27,038 cycles** for CPU software loops (**~67x data movement acceleration**).
-- **Arbitration & Safety**: During active DMA streaming (`dma_busy = 1`), `bus_interconnect.sv` locks the DMEM port to the DMA engine and asserts `dmem_stall` if the CPU attempts concurrent DMEM access.
-- **Interrupt Generation**: On transfer completion, the DMA pulses `dma_irq`, which asserts `accel_irq_out` and sets `DMA_CTRL_STATUS[2]`.
+- **Dual Operating Modes (`CTRL[6]` `STAGE_EN`)**:
+  - **Fast Direct 32-bit Staging Stream (`STAGE_EN=1`, default in firmware):** Streams 32-bit DMEM words directly into the accelerator's 3rd bank (`dma_bank` of the `{rd_bank, wr_bank, dma_bank}` permutation ring) at 1 word/cycle concurrently with systolic computation and CPU AXI4-Lite access (**785 cyc** for `N=4` / 784 words; **1,569 cyc** for `N=8` / 1,568 words). Cleanly backpressures when `stage_ready=1`.
+  - **Legacy AXI4-Lite Byte-Unpacking (`STAGE_EN=0`):** Streams 4 bytes per word through `accel_adapter` (**13,333 cyc** `N=4` / **26,661 cyc** `N=8` with real adapter wait states; note historical docs cited `~400 cyc / ~67×` in error).
+- **Address Decode & Arbitration:** Decodes `s_addr[3:2]` (`0x8000_0060..0x6C`); only muxes `accel_adapter` during legacy byte mode. During active DMA (`dma_busy = 1`), `bus_interconnect.sv` stalls CPU DMEM accesses.
+- **Interrupt Generation**: On transfer completion, DMA pulses `dma_irq`, asserting `accel_irq_out` and `DMA_CTRL_STATUS[2]`.
 
 ---
 
@@ -230,17 +233,18 @@ For physical deployment on the **Digilent Nexys A7-100T** (AMD/Xilinx Artix-7 `x
 
 ---
 
-## 8. End-to-End Inference Execution Flow & Benchmarks
+## 8. End-to-End Inference Execution Flow & Benchmarks (Simulated Cycles; Verified @ 90.001 MHz)
 
 ```text
-DMA Mode:      [CPU: Load Microcode] -> [DMA: Stream Image (~400c)] -> [ACCEL: Compute (53,836c)] -> [CPU: Argmax (~350c)] => Total: ~54,236 cycles
-Fallback Mode: [CPU: Load Microcode] -> [CPU: Loop Stream (27,038c)] -> [ACCEL: Compute (53,836c)] -> [CPU: Argmax (~350c)] => Total:  80,874 cycles
+Baseline N=4 (CPU loop):  [CPU: 27,038c] -> [ACCEL N=4: 53,836c]                              => Total: 80,874 cyc (1,112.9 inf/s @ 90 MHz)
+Upgraded N=4 (3-bank DMA):[DMA: 785c]    -> [ACCEL N=4: 53,834c] + [CPU setup/argmax: 415c]   => Total: 55,034 cyc (1,635.4 inf/s @ 90 MHz)
+Upgraded N=8 (3-bank DMA):[DMA: 1,569c]  -> [ACCEL N=8: 28,479c] + [CPU setup/argmax: 410c]   => Total: 30,458 cyc (2,954.9 inf/s @ 90 MHz)
 ```
 
-| Execution Phase | Hardware Executing | CPU Fallback Latency | DMA-Accelerated Latency | Acceleration |
-| :--- | :--- | :---: | :---: | :---: |
-| Microcode Load | CPU MMIO Writes | ~350 cycles | ~350 cycles | 1.0x |
-| Input Tensor Ingest (784 B) | CPU Loop vs Streaming DMA | 27,038 cycles | ~400 cycles | **~67.6x** |
-| 5-Layer CNN Inference | 4x4 INT8 Systolic Array | 53,836 cycles | 53,836 cycles | 1.0x (Hardware Bound) |
-| Output Readback & Argmax | CPU MMIO Reads & Search | ~350 cycles | ~350 cycles | 1.0x |
-| **Total System Latency** | **Full SoC Pipeline** | **80,874 cycles** | **~54,236 cycles** | **1.49x Overall Speedup** |
+| Execution Phase | Baseline `N=4` (CPU loop) | Upgraded `N=4` (`STAGE_EN=1`) | Upgraded `N=8` (`STAGE_EN=1`) | Speedup vs. Baseline |
+| :--- | :---: | :---: | :---: | :---: |
+| Input Tensor Ingest | 27,038 cyc (CPU loop) | **785 cyc** (784 words) | **1,569 cyc** (1,568 words) | 34.4× / 17.2× |
+| 5-Layer CNN Compute (`PERF_EXEC`) | 53,836 cyc | 53,834 cyc | **28,479 cyc** | 1.00× / **1.89×** |
+| CPU Setup + Argmax Overhead | Included above | 415 cyc | 410 cyc | — |
+| **Total End-to-End SoC Latency** | **80,874 cyc** | **55,034 cyc** | **30,458 cyc** | **1.47× / 2.66×** |
+| **Throughput @ Closed 90.001 MHz** | 1,112.9 inf/s | **1,635.4 inf/s** | **2,954.9 inf/s** | **1.47× / 2.66×** |

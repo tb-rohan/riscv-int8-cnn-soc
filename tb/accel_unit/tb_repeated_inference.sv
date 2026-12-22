@@ -35,6 +35,7 @@ module tb_repeated_inference import cnn_pkg::*; ();
     .s_axil_bresp(bresp), .s_axil_bvalid(bvalid), .s_axil_bready(bready),
     .s_axil_araddr(araddr), .s_axil_arvalid(arvalid), .s_axil_arready(arready),
     .s_axil_rdata(rdata), .s_axil_rresp(rresp), .s_axil_rvalid(rvalid), .s_axil_rready(rready),
+    .dma_stream_valid(1'b0), .dma_stream_addr(14'd0), .dma_stream_wdata(32'd0), .dma_stream_last(1'b0), .dma_busy_in(1'b0), .dma_stall_in(1'b0), .dma_stage_ready(),
     .irq(irq)
   );
 

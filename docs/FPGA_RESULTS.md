@@ -1,178 +1,72 @@
-# FPGA Synthesis, Implementation & Timing Analysis Report
+# FPGA Synthesis, Implementation & Timing Report (Vivado v2026.1)
 
-> **Mandatory Hardware Engineering Notice**  
-> *All metrics in this report are derived from batch non-project Vivado Design Suite runs targeting AMD/Xilinx Artix-7 (`xc7a100tcsg324-1`). This design was verified via cycle-accurate RTL simulation and static timing analysis. No physical FPGA development board was connected, and no bitstream is claimed to have been hardware-validated on physical silicon.*
-
----
-
-## 1. Executive Summary
-
-A core objective of this engineering audit is to clearly distinguish between:
-1. **Standalone RV32I Processor Subsystem (`cpu_fpga_top`)**: Fully synthesized, placed, routed, and timing-closed at 100.00 MHz (+0.178 ns WNS).
-2. **Integrated RISC-V + INT8 CNN SoC (`riscv_cnn_soc_top`)**: Exploratory architectural synthesis at 100.00 MHz, revealing critical path bottlenecks (-72.533 ns WNS) and BRAM inference opportunities.
-
-Never conflate standalone module timing with full SoC placed-and-routed timing. The integrated SoC incorporates complex memory multiplexing, AXI4-Lite translation, and a 4x4 systolic array datapath that alter net delays and logic depths.
+> **Mandatory Hardware Disclaimer**  
+> *All metrics below are directly extracted from AMD Vivado v2026.1 (64-bit, SW Build 6511674) batch non-project runs targeting **Artix-7 `xc7a100tcsg324-1`** (`fpga/scripts/run_soc_impl.tcl`). Power and energy figures are **vectorless post-route tool estimates (Medium confidence)**, NOT measured board power. **No physical FPGA board was attached**; board-wrapper bitstream programming and physical hardware inference validation remain pending.*
 
 ---
 
-## 2. Target Platform & Toolchain Specifications
+## 1. Timing-Closed Post-Route Results (`riscv_cnn_soc_top`, OOC @ 90.001 MHz / 11.111 ns)
 
-| Parameter | Specification |
-| :--- | :--- |
-| **EDA Toolchain** | AMD / Xilinx Vivado Design Suite v2026.1 (64-bit, Build 6511674) |
-| **Secondary Toolchain** | Yosys Open-Source Synthesis (Generic Cell / DFF / Latch Audit) |
-| **Target Device** | AMD Xilinx Artix-7 100T (`xc7a100tcsg324-1`) |
-| **Speed Grade** | -1 (Slowest Commercial Speed Grade) |
-| **Primary Clock Constraint** | `create_clock -period 10.000 -name clk [get_ports clk]` (100.000 MHz) |
-| **Operating Conditions** | Slow and Fast Process Corners, Junction Temp 0°C to 85°C |
+Reports archived under [fpga/reports/soc_n4_ooc/](../fpga/reports/soc_n4_ooc/) and [fpga/reports/soc_n8_ooc/](../fpga/reports/soc_n8_ooc/).
 
----
-
-## 3. Configuration 1: Standalone RV32I CPU Implementation (`cpu_fpga_top`)
-
-### 3.1 Post-Implementation Resource Utilization
-
-Data extracted from `fpga/reports/post_route_utilization.rpt`:
-
-| Resource Type | Used | Available | Device Utilization | Status |
-| :--- | :---: | :---: | :---: | :---: |
-| **Slice LUTs** | **4,834** | 63,400 | **7.62 %** | PASS |
-| ├── LUT as Logic | 2,542 | 63,400 | 4.01 % | PASS |
-| └── LUT as Memory (Distributed RAM) | 2,292 | 19,000 | 12.06 % | PASS |
-| **Slice Registers (FFs)** | **2,051** | 126,800 | **1.62 %** | PASS |
-| ├── Flip-Flops | 2,051 | 126,800 | 1.62 % | PASS |
-| └── Inferred Latches | 0 | 126,800 | **0.00 %** | CLEAN (Zero Latches) |
-| **Block RAM (BRAM Tile)** | **0** | 135 | **0.00 %** | Memory mapped to LUTRAM |
-| **DSP48E1 Slices** | **0** | 240 | **0.00 %** | 100% Software Math (Zero HW Multipliers) |
-| **Bonded IOBs** | **17** | 210 | **8.10 %** | Reduced from 291 (Resolving DRC `IOCNT-1`) |
-| **Global Clock Buffers (BUFG)** | **1** | 32 | **3.13 %** | Dedicated clock tree routing |
-
-### 3.2 Placed & Routed Timing Signoff (100 MHz)
-
-Data extracted from `fpga/reports/post_route_timing_summary.rpt`:
-
-| Metric | Measured Value | Requirement | Status |
+| Metric | `soc_n4_ooc` (`4×4`, 16 PEs + 3-Bank + PerfMon) | `soc_n8_ooc` (`8×8`, 64 PEs + 3-Bank + PerfMon) | Artix-7 100T Available |
 | :--- | :---: | :---: | :---: |
-| **Worst Negative Slack (WNS)** | **+0.178 ns** | $\ge 0.000\text{ ns}$ | **MET (Setup PASS)** |
-| **Total Negative Slack (TNS)** | **0.000 ns** | $= 0.000\text{ ns}$ | **MET (0 Failing Endpoints)** |
-| **Worst Hold Slack (WHS)** | **+0.159 ns** | $\ge 0.000\text{ ns}$ | **MET (Hold PASS)** |
-| **Total Hold Slack (THS)** | **0.000 ns** | $= 0.000\text{ ns}$ | **MET (0 Failing Endpoints)** |
-| **Worst Pulse Width Slack (WPWS)** | **+3.750 ns** | $\ge 0.000\text{ ns}$ | **MET (Pulse Width PASS)** |
-| **Total Routed Nets** | **4,956 / 4,956** | 100% Routable | **MET (0 Unrouted Nets)** |
-| **Maximum Operating Frequency ($F_{max}$)** | **101.81 MHz** | $\ge 100.00\text{ MHz}$ | **MET** |
+| **Implementation Stage** | Synthesized, Placed & Routed | Synthesized, Placed & Routed | — |
+| **Timing Signoff Status** | **MET (all constraints met)** | **MET (all constraints met)** | — |
+| **Slice LUTs** | **14,974** (23.62%) | **18,342** (28.93%) | 63,400 |
+| ├─ LUT as Logic | 8,823 (13.92%) | 11,007 (17.36%) | 63,400 |
+| ├─ LUT as Distributed RAM | 6,144 (32.34%) | 7,168 (37.73%) | 19,000 |
+| └─ LUT as Shift Register | 7 | 167 | 19,000 |
+| **Slice Registers (FFs)** | **12,908** (10.18%) | **16,890** (13.32%) | 126,800 |
+| **Inferred Latches** | **0 (CLEAN)** | **0 (CLEAN)** | 0 |
+| **Block RAM Tiles** | **80** (59.26%: `16 RAMB36E1 + 128 RAMB18E1`) | **16** (11.85%: `16 RAMB36E1`) | 135 |
+| **DSP48E1 Slices** | **33** (13.75%) | **89** (37.08%) | 240 |
+| **Routed Nets / Errors** | 21,831 / 21,831 (**0 errors**) | 29,592 / 29,592 (**0 errors**) | 100% |
+| **Verified Clock Period / Freq** | **11.111 ns (90.001 MHz)** | **11.111 ns (90.001 MHz)** | — |
+| **Post-Route Setup WNS** | **+0.227 ns** | **+0.172 ns** | ≥ 0.000 ns |
+| **Post-Route Setup TNS (Failing/Total)** | **0.000 ns** (`0 / 50,643`) | **0.000 ns** (`0 / 69,461`) | 0.000 ns |
+| **Post-Route Hold WHS** | **+0.135 ns** | **+0.097 ns** | ≥ 0.000 ns |
+| **Post-Route Hold THS (Failing/Total)** | **0.000 ns** (`0 / 50,643`) | **0.000 ns** (`0 / 69,461`) | 0.000 ns |
+| **Pulse Width WPWS / TPWS** | **+4.305 ns / 0.000 ns** (`0 / 19,372`) | **+4.305 ns / 0.000 ns** (`0 / 24,334`) | ≥ 0.000 ns |
+| **Estimated Post-Route Fmax** *(informational only)* | 91.88 MHz | 91.42 MHz | — |
+| **Throughput @ Verified 90.001 MHz** | **1,635.4 inf/s** (55,034 cyc) | **2,954.9 inf/s** (30,458 cyc) | — |
+| **Est. On-Chip Power** *(vectorless, NOT measured)* | **0.304 W** (0.215 W dyn + 0.090 W stat) | **0.301 W** (0.216 W dyn + 0.085 W stat) | — |
+| **Est. Energy / Inference (E2E)** *(vectorless)* | **185.9 µJ/inf** | **101.9 µJ/inf** | — |
+
+*(Note: Individual power components in `post_route_power.rpt` are rounded to 3 decimals by Vivado, so `0.215 + 0.090` prints total `0.304 W`.)*
 
 ---
 
-## 4. Configuration 3: Integrated RISC-V + INT8 CNN SoC (`riscv_cnn_soc_top`)
+## 2. GS-08 100.00 MHz Closure Investigation (Why 90.001 MHz Is the Verified Operating Target)
 
-### 4.1 Exploratory Synthesis Resource Utilization
+Three zero-cycle-penalty RTL timing optimizations were applied in GS-08:
+1. **`rtl/accelerator/mem_ctrl.sv`:** Registered `plan_in_y_q`, `plan_in_x_q`, and `plan_row_start_in_x_q` in `PLAN` and moved the `DSP48E1` address multiply (`plan_in_y_q * row_pitch + icg_count`) into `LOAD_W` cycle 0 (`+1` DSP slice, **0 extra cycles**).
+2. **`rtl/core/pipe_reg_id_ex.sv`:** Split flushable control bits (7 FFs, gated with `id_valid`) from datapath FFs (stall-only CE), slashing `flush_id_ex` fanout from **192 → 7 FFs**.
+3. **`rtl/core/pipe_reg_if_id.sv`:** Split `id_valid` (flushable, 1 FF) from `id_pc`/`id_pc_plus4`/`id_inst` (stall-only CE).
 
-Data extracted from `fpga_soc/reports/synth_utilization.rpt`:
+| 100.00 MHz Trial Run | WNS (ns) | TNS (ns) | Failing / Total | WHS (ns) | THS (ns) | Top Remaining Critical Path |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| GS-06 `N=4` (before GS-08 edits) | -0.470 | -37.276 | 257 / 50,572 | +0.046 | 0.000 | `mem_ctrl` `stride_val -> plan_in_y -> DSP48E1 -> cur_row_base` |
+| GS-08 `N=4` (after GS-08 edits) | -0.577 | **-15.781** | **117 / 50,643** | +0.104 | 0.000 | `rv32i_core` `mem_rd -> fwd -> barrel shift -> mem_alu_out[2]/D` (83.9% route); #2 `u_dmem -> u_dma -> BRAM` |
+| GS-06 `N=8` (before GS-08 edits) | -0.976 | -226.660 | 604 / 69,495 | +0.097 | 0.000 | `rv32i_core` `ex_rs2 -> fwd -> branch -> ex_pc_plus4/CE` (`fo=192`) |
+| GS-08 `N=8` (after GS-08 edits) | -0.674 | **-44.379** | **192 / 69,461** | +0.097 | 0.000 | `rv32i_core` `mem_reg_write -> fwd -> branch -> id_inst[20]/CE` (`fo=97`, via `hazard_unit` priority) |
 
-| Resource Type | Used | Available | Device Utilization | Engineering Assessment |
-| :--- | :---: | :---: | :---: | :--- |
-| **Slice LUTs** | **15,409** | 63,400 | **24.30 %** | Optimized BRAM inference |
-| ├── LUT as Logic | 9,238 | 63,400 | 14.57 % | Interconnect, core, decoder, PEs |
-| └── LUT as Distributed RAM | **6,144** | 19,000 | **32.48 %** | **WITHIN CAPACITY** (Weights mapped to BRAM) |
-| **Slice Registers (FFs)** | **12,551** | 126,800 | **9.90 %** | Pipeline registers, PE accumulators |
-| ├── Inferred Latches | **0** | 126,800 | **0.00 %** | CLEAN (Zero Latches in `synth_latches.rpt`) |
-| **Block RAM (BRAM Tiles)** | **76** | 135 | **56.30 %** | 12 RAMB36E1 + 128 RAMB18E1 inferred |
-| **DSP48E1 Multipliers** | **16** | 240 | **6.67 %** | Address calculation & post-proc scaling |
+**Result:** Both the `mem_ctrl` `plan_in_y * row_pitch` DSP path and the `pipe_reg_id_ex/CE` (`fo=192`) path were **completely eliminated**, cutting TNS by **2.4× (`N=4`)** and **5.1× (`N=8`)**. Closing strict 100.00 MHz cleanly would require redesigning `rv32i_core`'s forwarding/ALU/branch stages and converting `dmem` to synchronous read (outside minimal safe GS-08 scope). Therefore, **90.001 MHz (`11.111 ns`)** is the verified timing-closed signoff target for both configurations.
 
-### 4.2 Static Timing Analysis & Critical Path Bottleneck
-
-Data extracted from `fpga_soc/reports/synth_timing_summary.rpt` and `synth_timing_max_paths.rpt`:
-
-| Metric | Measured Value | Constraint | Status |
-| :--- | :---: | :---: | :---: |
-| **Target Clock Period** | **10.000 ns** (100.00 MHz) | 10.000 ns | Target Frequency |
-| **Worst Negative Slack (WNS)** | **+0.219 ns (Synth) / -0.278 ns (Route)** | $\ge 0.000\text{ ns}$ | **MET in Synthesis (100 MHz)** |
-| **Total Negative Slack (TNS)** | **0.000 ns (Synth)** | $= 0.000\text{ ns}$ | 0 Failing Endpoints in Synthesis |
-| **Worst Hold Slack (WHS)** | **+0.202 ns** | $\ge 0.000\text{ ns}$ | Hold Met |
-| **Data Path Delay** | **9.781 ns** | $\le 10.000\text{ ns}$ | Meets 10.00 ns setup requirement |
-| **Logic Levels on Critical Path** | **11** | $\le 15\text{ typical}$ | **Pipelined Coordinate Datapath** |
-
-#### Critical Path Detailed Trace
-- **Launch Flip-Flop:** `u_accel/control/cfg_reg[pad][0]/C` (Clock: `clk` rising edge @ 0.00 ns)
-- **Data Path Progression:**
-  - Logic level 1–12: FSM condition decode (`u_accel/control/state3_i_132`, carry chains)
-  - Logic level 13–45: Tensor dimension and padding arithmetic (`width0`, spatial coordinate math)
-  - Logic level 46–85: Address computation for line buffer windowing (`u_accel/control/memory/...`)
-  - Logic level 86–118: Tile boundary clamping and memory read-enable multiplexing
-- **Capture Flip-Flop:** `u_accel/memory/tile_origin_y_reg[11]/D` (Arrival time: 82.397 ns vs Requirement: 10.000 ns)
+### DRC & Resource Notes
+- **DRC (`post_route_drc.rpt`):** **0 Errors, 0 Critical Warnings.** Benign warnings only: `N=4` has 244 warnings (`CHECK-3=2`, `DPIP-1=80`, `DPOP-1=8`, `DPOP-2=33`, `DPOR-1=80`, `REQP-1839=20`, `REQP-1840=20`, `RTSTAT-10=1`); `N=8` has 507 warnings (`CHECK-3=1`, `DPIP-1=236`, `DPOP-1=12`, `DPOP-2=89`, `DPOR-1=148`, `REQP-1839=20`, `RTSTAT-10=1`). `DPIP-1`/`DPOP-*`/`DPOR-1` reflect unpipelined DSP48E1 I/O registers and async resets inside `pe.sv`/`post_proc.sv`/`mem_ctrl.sv`; `REQP-1839/1840` reflect BRAM read-address/enable routing from async-reset FSMs.
+- **BRAM Packing Efficiency:** All 4 accelerator buffers (`weights`, `feature_a`, `feature_b`, `feature_c`, 64 KB total) map to Block RAM in both configs. `N=8` (`2048 × 64b`) packs optimally into **16 `RAMB36E1` tiles (11.85%)** — **5× fewer BRAM tiles** than `N=4` (`4096 × 32b` byte-lane splitting: `16 RAMB36E1 + 128 RAMB18E1` = **80 tiles, 59.26%**).
+- **DSP Scaling:** `N=4` uses **33 DSP48E1** (16 PEs + post_proc/addressing); `N=8` uses **89 DSP48E1** (64 PEs + post_proc/addressing).
 
 ---
 
-## 5. Configuration 3: Optimized Integrated SoC Implementation (`riscv_cnn_soc_top`)
+## 3. Reproduction Commands
 
-Following the architectural audit, targeted optimizations were applied in SoC-specific accelerator modules (`soc_mem_ctrl.sv` and `soc_accel_top.sv`), preserving the frozen standalone INT8 reference while achieving full FPGA feasibility on the Artix-7 device.
+```powershell
+# Verified timing-closed 90.001 MHz (11.111 ns) post-route flow
+vivado -mode batch -nojournal -nolog -source fpga/scripts/run_soc_impl.tcl -tclargs 4 ooc 11.111
+vivado -mode batch -nojournal -nolog -source fpga/scripts/run_soc_impl.tcl -tclargs 8 ooc 11.111
+```
 
-### 5.1 Optimized Synthesis Resource Utilization (xc7a100tcsg324-1)
-
-Data extracted from `fpga_soc/reports/synth_utilization.rpt`:
-
-| Resource Type | Used | Available | Device Utilization | Engineering Assessment |
-| :--- | :---: | :---: | :---: | :--- |
-| **Slice LUTs** | **15,500** | 63,400 | **24.45 %** | **-35,019 LUTs (-69.3% reduction)** |
-| ├── LUT as Logic | 9,329 | 63,400 | 14.71 % | Logic simplified across interconnect and control |
-| └── LUT as Distributed RAM | **6,144** | 19,000 | **32.48 %** | **100% OF OVERFLOW ELIMINATED (-28,160 LUTRAMs)** |
-| **Slice Registers (FFs)** | **12,571** | 126,800 | **9.91 %** | Clean flip-flop utilization |
-| ├── Inferred Latches | **0** | 126,800 | **0.00 %** | CLEAN (Zero Latches in `synth_latches.rpt`) |
-| **Block RAM (BRAM Tiles)** | **76** | 135 | **56.30 %** | 128 RAMB18E1 + 12 RAMB36E1 (True BRAM inference) |
-| **DSP48E1 Multipliers** | **16** | 240 | **6.67 %** | 4x4 Systolic array hardware multipliers |
-| **Bonded IOBs** | **0** | 210 | **0.00 %** | Out-of-Context SoC core synthesis |
-
-### 5.2 Synthesis Timing Closure (100.00 MHz Signoff)
-
-Data extracted from `fpga_soc/reports/synth_timing_summary.rpt`:
-
-| Metric | Baseline | Optimized Synthesis | Status |
-| :--- | :---: | :---: | :---: |
-| **Target Clock Frequency** | 100.00 MHz | **100.00 MHz** | Target met |
-| **Clock Period ($T_{clk}$)** | 10.000 ns | **10.000 ns** | Target met |
-| **Worst Negative Slack (WNS)** | -72.533 ns | **+0.219 ns** | **MET (Setup PASS, +72.752 ns delta)** |
-| **Total Negative Slack (TNS)** | -85,002.680 ns | **0.000 ns** | **MET (0 Failing Endpoints)** |
-| **Failing Endpoints** | 49,170 | **0 / 48,283** | **100% Timing Closure** |
-| **Worst Hold Slack (WHS)** | +0.079 ns | **+0.202 ns** | **MET (Hold PASS)** |
-| **Total Hold Slack (THS)** | 0.000 ns | **0.000 ns** | **MET (0 Failing Endpoints)** |
-| **Critical Path Logic Levels** | 118 levels | **11 levels** | **-107 levels (-90.7%)** |
-
-### 5.3 Placed & Routed Post-Implementation Results (Full P&R Timing Signoff)
-
-Data extracted from `fpga_soc/reports/post_route_timing_summary.rpt`, `post_route_utilization.rpt`, and `post_route_status.rpt`:
-
-| Metric | Measured Value | Device Limit / Requirement | Status |
-| :--- | :---: | :---: | :---: |
-| **Routable Nets Routed** | **21,495 / 21,495** | 100% Routable | **100% Routed (0 Errors)** |
-| **Post-Route Slice LUTs** | **15,348** | 63,400 (24.21%) | FITS EASILY |
-| **Post-Route LUT as Distributed RAM** | **6,144** | 19,000 (32.48%) | FITS EASILY |
-| **Post-Route Slice Registers (FFs)** | **12,551** | 126,800 (9.90%) | FITS EASILY |
-| **Post-Route BRAM Tiles** | **76** | 135 (56.30%) | FITS EASILY |
-| **Post-Route DSP48E1 Multipliers** | **16** | 240 (6.67%) | FITS EASILY |
-| **Post-Route Inferred Latches** | **0** | 0 | CLEAN |
-| **Post-Route Setup Slack (WNS)** | **+0.060 ns** | $\ge 0.000\text{ ns}$ | **MET (Setup PASS at 100 MHz)** |
-| **Post-Route Total Negative Slack (TNS)** | **0.000 ns** | $= 0.000\text{ ns}$ | **MET (0 / 48,287 Failing)** |
-| **Post-Route Hold Slack (WHS)** | **+0.103 ns** | $\ge 0.000\text{ ns}$ | **MET (Hold PASS)** |
-| **Post-Route Total Hold Slack (THS)** | **0.000 ns** | $= 0.000\text{ ns}$ | **MET (0 Failing Endpoints)** |
-| **Post-Route Pulse Width Slack (WPWS)** | **+3.750 ns** | $\ge 0.000\text{ ns}$ | **MET (Pulse Width PASS)** |
-| **Max Achievable Clock Frequency ($F_{max}$)** | **100.60 MHz** | Period: 9.940 ns | **100.00 MHz Target Closed** |
-
----
-
-## 6. Summary Comparison: Standalone CPU vs. Integrated SoC
-
-| Parameter | Standalone RV32I (`cpu_fpga_top`) | Baseline SoC (`riscv_cnn_soc_top`) | Final Implemented SoC (`riscv_cnn_soc_top`) |
-| :--- | :---: | :---: | :---: |
-| **Implementation Stage** | Placed & Routed | Exploratory Synthesis | **Fully Placed & Routed** |
-| **Target Clock** | 100.00 MHz (10.0 ns) | 100.00 MHz (10.0 ns) | **100.00 MHz (10.0 ns)** |
-| **WNS** | +0.178 ns (MET) | -72.533 ns (FAIL) | **+0.219 ns (Synth) / +0.060 ns (Route)** |
-| **Failing Endpoints** | 0 | 49,170 | **0 (Synth) / 0 (Route, 100% Timing Closed)** |
-| **Max Frequency ($F_{max}$)** | 101.81 MHz | 12.11 MHz | **100.60 MHz (Post-Route Closed)** |
-| **LUT Utilization** | 4,834 (7.62%) | 50,519 (79.68%) | **15,348 (24.21%)** |
-| **LUTRAM Utilization** | 2,292 (12.06%) | 34,304 (180.69% - Over capacity) | **6,144 (32.48% - Fits cleanly)** |
-| **BRAM Tiles** | 0 (0.00%) | 80 (59.26%) | **76 (56.30%)** |
-| **DSP48E1 Multipliers** | 0 (0.00%) | 19 (7.92%) | **16 (6.67%)** |
-| **Inferred Latches** | 0 | 0 | **0 (CLEAN)** |
-| **Routability** | 100% Routed | Unroutable (LUTRAM overflow) | **100% Routed (21,495/21,495 nets)** |
-| **Functional Tests** | 58/58 PASS | 70/70 PASS | **70/70 PASS (100% Bit-Exact)** |
-
+## 4. Historical Baseline Note (`main` @ `e7041b2`)
+The original repository documented historical Vivado numbers (`15,348` LUTs, `12,551` FFs, `76` BRAM tiles, `16` DSP48E1, `+0.060 ns` WNS @ 100 MHz, no power report), but did **not** commit the `.tcl` scripts or `.rpt` text reports required to reproduce them (only two 242-byte `.pb` files were present). The results in Section 1 supersede those historical figures with reproducible scripts and full archived text reports for both `N=4` and `N=8`.

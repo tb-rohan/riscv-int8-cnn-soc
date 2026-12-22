@@ -79,7 +79,7 @@ module accel_adapter #(
               if (we) begin
                 if (wdata[0]) timeout_err <= 1'b0;
               end else begin
-                rdata_latched <= {watchdog_cnt, 13'h0, accel_irq, 1'b0, timeout_err};
+                rdata_latched <= {watchdog_cnt, 13'h0, accel_irq, (state != ST_IDLE), timeout_err};
               end
               state <= ST_DONE;
             end else if (we) begin
