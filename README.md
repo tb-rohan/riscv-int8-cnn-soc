@@ -1,13 +1,19 @@
-# Scalable RISC-V RV32I + INT8 CNN Accelerator SoC
+# RISC-V + Scalable INT8 CNN SoC
 
-> **Engineering & Hardware Disclaimer**  
-> *All functional, accuracy, and cycle-count metrics below were directly executed in this repository using Icarus Verilog v12.0 cycle-accurate RTL simulation, PyTorch 2.14.1+cpu, and our bit-accurate Python golden model (`ml/golden_model.py`). FPGA resource, timing-closure, and vectorless power/energy metrics come directly from AMD Vivado v2026.1 post-route reports targeting Artix-7 `xc7a100tcsg324-1` (`fpga/reports/soc_n4_ooc/`, `fpga/reports/soc_n8_ooc/`). **No physical FPGA board was connected**; bitstream programming, physical inference, and measured board power remain pending.*
+A System-on-Chip that pairs a 5-stage RV32I processor with a configurable `4x4` or `8x8` INT8 systolic CNN accelerator, an autonomous DMA engine, and hardware performance counters. It runs a quantized MNIST digit classifier with bit-exact agreement between the Python reference model and RTL simulation, and closes post-route timing at 90 MHz on an Artix-7 `xc7a100tcsg324-1` FPGA (out-of-context).
 
-A reproducible, verified System-on-Chip integrating a 5-stage pipelined **RV32I** core, a **3-bank concurrent autonomous streaming DMA engine** (`soc_dma.sv`), a **parameterizable `4×4` / `8×8` weight-stationary INT8 systolic CNN accelerator** (`CNN_ARRAY_N = 4 | 8`), and a **saturating hardware performance monitoring unit** (`accel_perf_mon.sv`) over an AXI4-Lite memory-mapped interconnect.
+## Key Features
 
----
+- **RV32I processor:** 5-stage in-order pipeline with forwarding, load-use stalling, branch flushing, and 37 RV32I instructions.
+- **Configurable systolic array:** Single parameterized SystemVerilog design selected at build time with `-DCNN_ARRAY_N=4` (16 PEs) or `-DCNN_ARRAY_N=8` (64 PEs).
+- **INT8 inference datapath:** Signed INT8 multiplication, INT32 accumulation, bias addition, fixed-point requantization, rounding, saturation, ReLU, and `2x2` max pooling.
+- **Autonomous DMA:** Transfers input tensors directly from data memory into the accelerator at 1 word/cycle, replacing the original byte-by-byte CPU loop.
+- **Triple-bank buffering:** A 3-bank ring (`feature_a`, `feature_b`, `feature_c`) lets DMA load the next image while the accelerator computes the current one without overwriting active data.
+- **Performance counters:** Memory-mapped 32-bit saturating counters at `0x8000_1040..0x8000_1064` track execution, wavefront activity, stalls, pooling, DMA cycles, and overlap.
+- **Quantization-aware training:** Reproducible PyTorch pipeline with batch-norm folding, data augmentation, corruption testing, and dual `N=4`/`N=8` vector export.
+- **Bit-accurate verification:** Python golden model matches RTL across all layers, plus a 91-test Icarus Verilog regression suite and Vivado 2026.1 post-route reports.
 
-## 1. Architecture Overview
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -18,132 +24,123 @@ flowchart LR
     BUS --> DMA["soc_dma (0x8000_0060)"]
     BUS --> AD["accel_adapter (0x8000_1000)"]
     DMEM --> DMA
-    DMA -- "Legacy AXI byte mode" --> AD
-    DMA -- "Fast 32-bit staging stream (1 word/cyc)" --> ACC["accel_top (N=4 or N=8)"]
+    DMA -- "Legacy byte mode" --> AD
+    DMA -- "32-bit staging stream" --> ACC["accel_top (4x4 or 8x8)"]
     AD -- "AXI4-Lite" --> ACC
     ACC --- PM["accel_perf_mon (0x40..0x64)"]
-    ACC --- RING["3-Bank Ring: feature_a / feature_b / feature_c"]
+    ACC --- RING["3-Bank Ring: feature_a / b / c"]
 ```
 
-### Key Upgrades on `feature/scalable-int8-soc` (vs. baseline `main` @ `e7041b2`)
-1. **Robust AI Model & QAT (`ml/`, `GS-01`):** Exact hardware-compatible `CompactCNN` (`Conv 1→8 3×3`, `Pool 2×2`, `Conv 8→8 3×3`, `Pool 2×2`, `FC 392→10`) with foldable BatchNorm, vectorized label-preserving augmentation, PTQ calibration tuning, and QAT fine-tuning — raising clean MNIST INT8 accuracy **96.44% → 98.67%** (`0.00 pp` quant drop), 11-corruption mean **89.60% → 97.51%** (`+7.91 pp`), and unseen USPS OOD **80.72% → 95.37%** (`+14.65 pp`).
-2. **Scalable `4×4` / `8×8` Systolic Architecture (`GS-02`):** Single parameterized RTL codebase controlled by `-DCNN_ARRAY_N=4` (16 PEs, `CAP_ID=0x01040408`) or `-DCNN_ARRAY_N=8` (64 PEs, `CAP_ID=0x01080808`), with synchronous `weights` BRAM inference (no async reset on `weight_read_q`).
-3. **True 3-Bank DMA-Computation Overlap (`GS-03`):** Circular permutation ring `{rd_bank, wr_bank, dma_bank}` guarantees compute read, compute write, and concurrent direct 32-bit staging DMA write target disjoint banks with zero dropped writes and automatic `stage_ready` backpressure. Fixed pre-existing `soc_dma.sv` bugs (`WR_SEL=2'b00` silent remap and `s_addr[5:2]` SoC decode bug) and `ctrl_unit.sv` back-to-back `DONE -> IDLE` bug.
-4. **Accelerator Performance Monitor (`GS-04`):** Dedicated 32-bit saturating counters at `0x8000_1040..0x8000_1064` with sticky overflow flags and exact conservation invariants (`exec == mac + idle`, `idle == pool + mem_stall`). Fixed `accel_adapter.sv` hardcoded `ADAPTER_STATUS[1]` (`busy`).
-5. **End-to-End Firmware & Verification (`GS-05`):** Updated `soc_cnn_inference.s` to dynamically discover `N` from `ACCEL_VERSION[23:16]` and drive `soc_dma` autonomously. Unified `run_all.py` (**91/91 PASS**), fixed `scripts/run_all_regressions.py` and `scripts/run_mnist_benchmark.py`, and achieved **300/300 bit-exact output logits** across 30 full SoC inferences.
-6. **Vivado 2026.1 Post-Route Timing Closure (`GS-06` + `GS-08`):** Reproducible batch script `fpga/scripts/run_soc_impl.tcl` achieved full post-route timing closure at **90.001 MHz (`11.111 ns`)** with `0` failing endpoints and `0` latches for both `N=4` and `N=8` on `xc7a100tcsg324-1` (after GS-08 zero-cycle-penalty `mem_ctrl` `PLAN` pipelining and `pipe_reg_id_ex`/`pipe_reg_if_id` flush splits).
+The RV32I core executes firmware from `imem` and talks to `dmem`, basic peripherals, the DMA controller, and the accelerator through `bus_interconnect`. An AXI4-Lite adapter (`accel_adapter`) bridges CPU register accesses to `accel_top` and includes a 65,535-cycle transaction watchdog.
 
----
+During inference, firmware reads the array dimension from `ACCEL_VERSION` (`0x0104_0408` for `4x4`, `0x0108_0808` for `8x8`), triggers `soc_dma` to stream the input image from `dmem` into the spare staging bank, and starts the accelerator with `USE_STAGED=1`. That atomically swaps the staged image into the read bank so the next image can stream in while compute runs. When the accelerator finishes, firmware reads the 10 INT8 logits, finds the argmax class, and reports the result and cycle count through `host_interface`.
 
-## 2. Final Benchmark Comparison (Baseline vs. Upgraded)
+All four 16 KB accelerator memories (`weights`, `feature_a`, `feature_b`, `feature_c`) infer as Block RAM in Vivado. Note that the SoC testbench backdoor-loads weights, biases, and layer microcode into accelerator SRAM for fast simulation; the real hardware interfaces (`soc_dma` `WR_SEL=00/10` and `ACCEL_INSTR_*`) exist and are tested, though board firmware would need a bootloader to populate them on real silicon.
 
-### 2.1 Model Quality & Robustness (PyTorch FP32 / Bit-Exact INT8 Python Golden Model)
+## Model and Quantization
 
-| Benchmark | Baseline INT8 (`vectors/smoke/`) | Upgraded FP32 | Upgraded INT8 (`N=4` & `N=8`) | Delta vs. Baseline INT8 |
+The network keeps the original accelerator-compatible topology with no extra operators:
+
+`Conv(1->8, 3x3, pad=1) + ReLU -> MaxPool(2x2) -> Conv(8->8, 3x3, pad=1) + ReLU -> MaxPool(2x2) -> FC(392->10)`
+
+Batch normalization is used only during training and folded into the convolution weights and biases before export. Training uses a fixed seed (`42`), a 54,000 / 6,000 train/validation split of MNIST train, and leaves the 10,000-image MNIST test set untouched. Augmentation covers affine shifts, rotation, scaling, blur, Gaussian noise, salt-and-pepper noise, contrast/brightness jitter, and small occlusions. After post-training calibration, 6 epochs of QAT (`QAT_6ep_pct_99.9`) exported symmetric INT8 parameters with `quant_mults = [63918, 44320, 41710]` and `quant_shifts = [24, 23, 24]`.
+
+Compared with the original exported INT8 model (`vectors/smoke/`), clean MNIST test accuracy increased from **96.44%** to **98.67%** (0.00 pp drop from FP32 **98.67%**). Mean accuracy across 11 deterministic corruptions rose from **89.60%** to **97.51%** (including translation `±3 px` from **65.16%** to **96.79%**), and accuracy on the unseen USPS test set (2,007 images, not used in training) rose from **80.72%** to **95.37%**. The `N=4` and `N=8` exports produce identical integer logits across all tested samples.
+
+## Results
+
+### SoC and Model Comparison
+
+Cycle counts come from Icarus Verilog v12.0 RTL simulation. Latency, throughput, and effective GOPS use the verified post-route clock of **90.001 MHz** (`11.111 ns` period). Operation counts use **`1 MAC = 2 ops`** (one multiply and one accumulate); the unpadded network has `173,264` MACs (`346,528` ops).
+
+| Metric | Original `4x4` (`main`, CPU loop) | Upgraded `4x4` (DMA, orig. model) | Upgraded `4x4` (DMA, new model) | Upgraded `8x8` (DMA, new model) |
 | :--- | :---: | :---: | :---: | :---: |
-| **MNIST Clean Test (10,000)** | 96.44% | 98.67% | **98.67%** | **+2.23 pp** |
-| **MNIST Validation (6,000)** | 95.87% | 98.65% | **98.62%** | +2.75 pp |
-| Gaussian Noise (`σ=0.15`) | 94.09% | 98.49% | **98.45%** | +4.36 pp |
-| Gaussian Noise (`σ=0.25`) | 87.83% | 97.48% | **97.43%** | +9.60 pp |
-| Salt & Pepper (`p=0.05`) | 90.28% | 98.14% | **98.09%** | +7.81 pp |
-| Gaussian Blur (`σ=1.0`) | 95.90% | 98.63% | **98.60%** | +2.70 pp |
-| Rotation (`±15°`) | 94.64% | 97.74% | **97.67%** | +3.03 pp |
-| Translation (`±3 px`) | 65.16% | 96.81% | **96.79%** | **+31.63 pp** |
-| Scaling (`0.8×–1.2×`) | 93.97% | 98.19% | **98.24%** | +4.27 pp |
-| Contrast (`0.6×`) | 95.51% | 98.44% | **98.46%** | +2.95 pp |
-| Brightness (`+0.2`) | 86.23% | 98.12% | **98.13%** | +11.90 pp |
-| Occlusion (`6×6`) | 87.55% | 93.18% | **93.01%** | +5.46 pp |
-| Elastic Mild (2,000 subset) | 94.40% | 97.70% | **97.70%** | +3.30 pp |
-| **Mean Across 11 Corruptions** | **89.60%** | 97.54% | **97.51%** | **+7.91 pp** |
-| **USPS OOD Test (2,007)** | **80.72%** | 95.27% | **95.37%** | **+14.65 pp** |
+| MNIST INT8 accuracy (10k test) | 96.44% | 96.44% | **98.67%** | **98.67%** |
+| End-to-end cycles (sim) | 80,874 | 55,034 | 55,034 | **30,458** |
+| Accelerator cycles (sim) | 53,836 | 53,834 | 53,834 | **28,479** |
+| DMA active cycles (1 image) | N/A (27,038 CPU loop) | 785 | 785 | 1,569 |
+| Latency @ 90.001 MHz | 898.6 µs | 611.5 µs | 611.5 µs | **338.4 µs** |
+| Speedup vs. original SoC | 1.00× | 1.47× | 1.47× | **2.66×** (1.81× vs. upgr. `4x4`) |
+| Throughput @ 90.001 MHz | 1,112.9 inf/s | 1,635.4 inf/s | 1,635.4 inf/s | **2,954.9 inf/s** |
+| Theoretical peak (2 ops/MAC) | 2.880 GOPS | 2.880 GOPS | 2.880 GOPS | **11.520 GOPS** |
+| Effective logical (accel / e2e) | 0.579 / 0.386 GOPS | 0.579 / 0.567 GOPS | 0.579 / 0.567 GOPS | **1.095 / 1.024 GOPS** |
+| Wavefront active / logical PE util | — / 20.1% | 39.9% / 20.1% | 39.9% / 20.1% | 31.3% / 9.5% |
 
-*Note:* Clean MNIST macro P/R/F1 for Upgraded INT8 = `0.9866 / 0.9867 / 0.9866`. On the legacy 10-image RTL subset (`0,1,2,3,4,7,8,11,18,61`), sample `#18` (`label=3`) is predicted `2` (logit `11` vs `9`), giving `9/10` on that tiny subset while achieving **100/100 bit-exact logits** and **+2.23 pp** across all 10,000 test images.
+- The **80,874 → 55,034** drop comes from replacing the original byte-by-byte CPU store loop (`e7041b2` firmware) with direct 32-bit DMA (`STAGE_EN=1`). The **55,034 → 30,458** drop (**1.81×**) comes from scaling the systolic array from `4x4` to `8x8`. Combined, the upgraded `8x8` SoC is **2.66×** faster end-to-end than the original `main` SoC.
+- With the 3-bank ring running 3 images back-to-back, `N=4` drops from `164,294` to `162,694` cycles (`1,570` overlap cycles) and `N=8` drops from `90,581` to `87,413` cycles (`3,138` overlap cycles). That hides the steady-state staging DMA transfer completely inside compute time, though overall accelerator efficiency is still limited by tiling and padding.
+- `PERF_MAC_ACTIVE / PERF_EXEC_CYCLES` (`39.9%` / `31.3%`) measures **wavefront issue cycles**, not true PE utilization. Because Conv1 zero-pads 1 input channel to `N` and FC pads 10 outputs to `12`/`16`, true logical PE utilization is **20.1%** (`N=4`) and **9.5%** (`N=8`). On unpadded Conv2 (`8→8`), PE utilization is **44.2%** (`N=4`) and **32.7%** (`N=8`).
 
-### 2.2 Accelerator, DMA Overlap, Throughput & Efficiency (Icarus Verilog v12.0 Sim @ Verified 90.001 MHz)
+### FPGA Post-Route Results (Vivado v2026.1, `xc7a100tcsg324-1`, OOC)
 
-*Operation-counting convention:* **`1 MAC = 2 Operations`** (1 INT8×INT8 multiply + 1 INT32 accumulate). Under `1 OP/MAC`, divide GOPS by 2 (`= GMAC/s`). Exact unpadded `CompactCNN` MACs = `56,448 (L0) + 112,896 (L2) + 3,920 (L4) = 173,264 MACs` (`346,528 OPs`).
+All timing constraints are met at **90.001 MHz** (`11.111 ns`). Power and energy values are **vectorless Vivado estimates (Medium confidence)**, not physical board measurements.
 
-| Metric | Baseline `main` (`N=4`, CPU loop) | Upgraded `N=4` (16 PEs, `soc_dma`) | Upgraded `N=8` (64 PEs, `soc_dma`) |
+| Metric | `4x4` (`soc_n4_ooc`) | `8x8` (`soc_n8_ooc`) | Device Total |
 | :--- | :---: | :---: | :---: |
-| **Capability ID (`0x8000_1008`)** | `0x01040408` | `0x01040408` | `0x01080808` |
-| **Peak Theoretical @ 90.001 MHz** | 1.440 GMAC/s (2.880 GOPS) | 1.440 GMAC/s (2.880 GOPS) | **5.760 GMAC/s (11.520 GOPS)** |
-| **End-to-End SoC Latency** | 80,874 cyc (898.59 µs) | **55,034 cyc (611.48 µs, `1.47×`)** | **30,458 cyc (338.42 µs, `2.66×`)** |
-| **Accelerator-Only Latency (`PERF_EXEC`)** | 53,836 cyc (598.17 µs) | 53,834 cyc (598.15 µs, `1.00×`) | **28,479 cyc (316.43 µs, `1.89×`)** |
-| **Effective Logical Rate (Accel / E2E)** | 289.7 / 192.8 MMAC/s (0.579 / 0.386 GOPS) | 289.7 / 283.4 MMAC/s (0.579 / 0.567 GOPS) | **547.6 / 512.0 MMAC/s (1.095 / 1.024 GOPS)** |
-| **Effective Padded Array Rate (Accel)** | 1.148 GOPS | 1.148 GOPS | **3.607 GOPS** |
-| **Throughput @ Verified 90.001 MHz** | 1,112.9 inf/s | **1,635.4 inf/s** | **2,954.9 inf/s** |
-| **Wavefront Active (`MAC_ACTIVE / EXEC`)** | N/A | 39.87% (`21,462 / 53,834`) | 31.31% (`8,918 / 28,479`) |
-| **True Logical PE Util (Full CNN / Conv2)** | 20.11% / 44.22% | **20.12% / 44.22%** | **9.51% / 32.67%** *(zero-pad + tile overhead)* |
-| **DMA Active (1 img, direct 32-bit stream)** | N/A (CPU loop: 27,038 cyc) | **785 cyc** (784 words) | **1,569 cyc** (1,568 words) |
-| **Legacy AXI Byte-DMA (real stalls)** | *(mock only: 982 cyc / 196 words)* | 13,333 cyc (784 words) | 26,661 cyc (1,568 words) |
-| **CPU Setup + Argmax Overhead** | Included in 27,038 cyc | 415 cyc | 410 cyc |
-| **3-Image Sequential → Overlapped** | Not supported | 164,294 → **162,694 cyc** (1,570 overlap) | 90,581 → **87,413 cyc** (3,138 overlap) |
-| **Est. Energy/Inf (E2E / Accel)** *(vectorless)* | — | **185.9 / 181.8 µJ** *(NOT measured)* | **101.9 / 95.2 µJ** *(NOT measured)* |
-| **Resource Efficiency (E2E @ 90.001 MHz)** | — | 109.2 inf/s/kLUT · 20.4 inf/s/BRAM · 49.6 inf/s/DSP | **161.1 inf/s/kLUT · 184.7 inf/s/BRAM** · 33.2 inf/s/DSP |
-| **Resource Efficiency (Accel GOPS)** | — | 0.0387 GOPS/kLUT · 0.0176 GOPS/DSP | **0.0597 GOPS/kLUT** · 0.0123 GOPS/DSP |
-| **Per-Layer Cycles (`L0/L1/L2/L3/L4`)** | — | `29017 / 2360 / 15956 / 596 / 5888` | `18433 / 1184 / 5399 / 302 / 3144` |
+| Verified clock / timing | 90.001 MHz (**MET**) | 90.001 MHz (**MET**) | — |
+| Setup WNS / TNS | +0.227 ns / 0.000 ns | +0.172 ns / 0.000 ns | 0 failing |
+| Hold WHS / THS | +0.135 ns / 0.000 ns | +0.097 ns / 0.000 ns | 0 failing |
+| Slice LUTs (logic / LUTRAM) | 14,974 (23.62%) | 18,342 (28.93%) | 63,400 |
+| Flip-Flops / latches | 12,908 (10.18%) / 0 | 16,890 (13.32%) / 0 | 126,800 |
+| Block RAM tiles | 80 (59.26%) | **16 (11.85%)** | 135 |
+| DSP48E1 slices | 33 (13.75%) | 89 (37.08%) | 240 |
+| Routed nets / DRC errors | 21,831 / 0 errors | 29,592 / 0 errors | 100% |
+| Est. power *(vectorless)* | 0.304 W | 0.301 W | — |
+| Est. energy / inference *(e2e)* | 185.9 µJ | **101.9 µJ** | — |
 
-### 2.3 FPGA Post-Route Timing-Closed Results (Vivado v2026.1, `xc7a100tcsg324-1`, OOC @ 90.001 MHz)
+The `8x8` build uses 5× fewer BRAM tiles than `4x4` because its `2048 x 64-bit` banks map directly onto `16 RAMB36E1` tiles without byte-lane splitting across `RAMB18E1`.
 
-| Resource / Metric | `soc_n4_ooc` (`4×4`, 16 PEs) | `soc_n8_ooc` (`8×8`, 64 PEs) | Available |
-| :--- | :---: | :---: | :---: |
-| **Timing Signoff (`11.111 ns` / 90.001 MHz)** | **MET (all constraints met)** | **MET (all constraints met)** | — |
-| **Slice LUTs** | 14,974 (23.62%) | 18,342 (28.93%) | 63,400 |
-| ├─ LUT as Logic | 8,823 (13.92%) | 11,007 (17.36%) | 63,400 |
-| └─ LUT as Distributed RAM | 6,144 (32.34%) | 7,168 (37.73%) | 19,000 |
-| **Slice Registers (FFs)** | 12,908 (10.18%) | 16,890 (13.32%) | 126,800 |
-| **Inferred Latches** | **0** | **0** | 0 |
-| **Block RAM Tiles** | 80 (59.26%; `16 RAMB36 + 128 RAMB18`) | **16 (11.85%; `16 RAMB36E1`)** | 135 |
-| **DSP48E1 Slices** | 33 (13.75%) | 89 (37.08%) | 240 |
-| **Routed Nets / Errors** | 21,831 / 21,831 (0 err) | 29,592 / 29,592 (0 err) | 100% |
-| **Setup WNS / TNS (Fail / Total)** | **+0.227 ns / 0.000 ns** (`0 / 50,643`) | **+0.172 ns / 0.000 ns** (`0 / 69,461`) | ≥ 0.000 ns |
-| **Hold WHS / THS (Fail / Total)** | **+0.135 ns / 0.000 ns** (`0 / 50,643`) | **+0.097 ns / 0.000 ns** (`0 / 69,461`) | ≥ 0.000 ns |
-| **Pulse Width WPWS / TPWS** | **+4.305 ns / 0.000 ns** | **+4.305 ns / 0.000 ns** | ≥ 0.000 ns |
-| **Est. Power (vectorless, NOT measured)** | **0.304 W** (0.215 dyn + 0.090 stat) | **0.301 W** (0.216 dyn + 0.085 stat) | — |
+## Repository Structure
 
-*100.00 MHz trial note:* GS-08 optimizations eliminated both the `mem_ctrl` `plan_in_y * row_pitch` DSP path and `pipe_reg_id_ex/CE` (`fo=192`), cutting 100 MHz TNS to `-15.781 ns` (`N=4`) and `-44.379 ns` (`N=8`), but strict 100 MHz would require RV32I core / `dmem` redesign. See [docs/FPGA_RESULTS.md](docs/FPGA_RESULTS.md) for full details.
+```text
+rtl/         RV32I core, memories, bus, DMA, accelerator, and SoC/FPGA wrappers
+tb/          CPU, accelerator, DMA overlap, perf-monitor, and SoC testbenches
+software/    RV32I Python assembler and inference firmware (.s / .hex)
+ml/          PyTorch model, dataset/corruption code, QAT training, golden model, best checkpoint
+vectors/     Original baseline vectors (smoke, mnist_rtl_subset) and upgraded N=4/N=8 vectors
+scripts/     Multi-sample SoC benchmark and regression wrapper
+fpga/        Vivado TCL flow, clock/board XDC constraints, and archived post-route reports
+docs/        Register map, memory map, architecture, verification, FPGA, and limitation references
+```
 
----
+## Getting Started
 
-## 3. Reproducibility Commands
+Prerequisites: Icarus Verilog 12+ (`iverilog` / `vvp`), Python 3.10+ (standard library for RTL regression; `torch`, `torchvision`, `numpy`, `scipy`, `scikit-learn` for ML training/eval), and Vivado 2026.1 (optional, for FPGA implementation).
 
 ```powershell
-# 1. Verify Python golden model against exported vectors (baseline + upgraded N=4/N=8)
+# 1. Run the full 91-test hardware regression (auto-rebuilds binaries)
+python -u run_all.py --rebuild
+
+# 2. Verify the Python golden model against exported baseline vectors
 python ml/golden_model.py
 
-# 2. Reproduce training, QAT, robustness evaluation, and dual N=4/N=8 vector export
-python -u ml/train.py --seed 42 --epochs 20 --qat-epochs 6
-
-# 3. Reassemble firmware (if editing software/asm/soc_cnn_inference.s)
-python software/assembler/riscv_assembler.py software/asm/soc_cnn_inference.s software/asm/soc_cnn_inference.hex
-
-# 4. Run full 91-test master hardware regression (auto-rebuilds stale binaries)
-python run_all.py
-
-# 5. Run 10-sample end-to-end SoC MNIST benchmarks (baseline, upgraded N=4, upgraded N=8)
+# 3. Run 10-sample end-to-end SoC MNIST benchmarks (300/300 bit-exact logits)
 python scripts/run_mnist_benchmark.py --model baseline --array-n 4 --samples 10
 python scripts/run_mnist_benchmark.py --model upgraded --array-n 4 --samples 10
 python scripts/run_mnist_benchmark.py --model upgraded --array-n 8 --samples 10
 
-# 6. Reproduce Vivado 2026.1 synthesis & full place-and-route (timing-closed @ 90.001 MHz)
+# 4. Reassemble firmware if you edit software/asm/soc_cnn_inference.s
+python software/assembler/riscv_assembler.py software/asm/soc_cnn_inference.s software/asm/soc_cnn_inference.hex
+
+# 5. Reproduce training, QAT, robustness evaluation, and dual N=4/N=8 export
+python -u ml/train.py --seed 42 --epochs 20 --qat-epochs 6
+
+# 6. Reproduce Vivado synthesis and post-route timing closure at 90.001 MHz
 vivado -mode batch -nojournal -nolog -source fpga/scripts/run_soc_impl.tcl -tclargs 4 ooc 11.111
 vivado -mode batch -nojournal -nolog -source fpga/scripts/run_soc_impl.tcl -tclargs 8 ooc 11.111
 ```
 
----
+## Limitations and Future Work
 
-## 4. Documentation Index
+- **No physical FPGA board tested:** Vivado synthesis, placement, routing, and DRC completed cleanly, but Nexys A7-100T bitstream programming, on-hardware inference, and measured board power are pending.
+- **90 MHz timing closure:** Both builds close cleanly at 90.001 MHz OOC. Strict 100 MHz closure remains open (remaining paths are inside the RV32I forwarding/ALU/branch logic and combinational `dmem`). The board wrapper (`riscv_cnn_soc_fpga_top.sv`) also assumes a 100 MHz oscillator for `BAUD_DIV=868`, so a 90 MHz board build should add an MMCM and adjust `BAUD_DIV`.
+- **PE utilization:** Fixed `TILE_P=16` streaming plus Conv1/FC zero-padding leave significant room to raise logical PE utilization (especially at `N=8`).
+- **Deployment initialization:** The SoC testbench backdoor-loads weights, biases, and layer instructions; a small firmware bootloader is still needed to load them via `soc_dma` / `ACCEL_INSTR_*` on hardware.
+- **Legacy 10-sample subset:** On the 10-image RTL subset, upgraded sample `#18` (`label=3`) predicts `2` (score `11` vs `9`, 9/10 labels) while still matching all 100/100 RTL logits bit-for-bit.
 
-- [docs/CHANGELOG.md](docs/CHANGELOG.md) — Complete **GS-00 → GS-07** Goal Stamp audit & milestone ledger
-- [docs/REGISTER_MAP.md](docs/REGISTER_MAP.md) — Authoritative MMIO register map (including `soc_dma` & `accel_perf_mon` `0x40..0x64`)
-- [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) — Global SoC physical address map
-- [docs/VERIFICATION.md](docs/VERIFICATION.md) — 91/91 regression breakdown & exact verified logits
-- [docs/FPGA_RESULTS.md](docs/FPGA_RESULTS.md) — Vivado 2026.1 post-route `N=4` vs `N=8` analysis
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Processor, bus, and accelerator microarchitecture
-- [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) — Architectural boundaries & board-pending notes
+## Detailed Documentation
 
----
+[Register Map](docs/REGISTER_MAP.md) | [Memory Map](docs/MEMORY_MAP.md) | [Architecture](docs/ARCHITECTURE.md) | [Verification](docs/VERIFICATION.md) | [FPGA Results](docs/FPGA_RESULTS.md) | [Known Limitations](docs/KNOWN_LIMITATIONS.md) | [Changelog](docs/CHANGELOG.md)
 
-## 5. License
+## License
 
-Open-source hardware and software under the **MIT License** — see [LICENSE](LICENSE).
+MIT License — see [LICENSE](LICENSE).

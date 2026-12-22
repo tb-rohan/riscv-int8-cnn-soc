@@ -145,7 +145,7 @@ def main() -> None:
     print("=" * 88)
     print(f"Bit-Exact Logits Rate:   {exact_count}/{n} ({100.0 * exact_count / n:.1f}%)")
     print(f"Subset Label Accuracy:   {correct_count}/{n} ({100.0 * correct_count / n:.1f}%)")
-    print(f"Average Cycles/Sample:   {avg_cyc:,} cycles ({100.0 * 1e6 / avg_cyc if avg_cyc else 0:.1f} inf/s @ 100 MHz)")
+    print(f"Average Cycles/Sample:   {avg_cyc:,} cycles ({90.001 * 1e6 / avg_cyc if avg_cyc else 0:.1f} inf/s @ 90.001 MHz)")
     print(f"Wall Clock Time:         {time.time() - t0:.2f} s")
     print("=" * 88)
     sys.exit(0 if exact_count == n else 1)

@@ -20,7 +20,7 @@
 - **Verified Closed Operating Frequency:** **90.001 MHz (`11.111 ns`)** OOC post-route signoff for BOTH `N=4` (`WNS=+0.227 ns`, `TNS=0.000 ns`, `WHS=+0.135 ns`, `THS=0.000 ns`, `0/50,643` fail) and `N=8` (`WNS=+0.172 ns`, `TNS=0.000 ns`, `WHS=+0.097 ns`, `THS=0.000 ns`, `0/69,461` fail).
 - **100.00 MHz Status:** Not closed without redesigning `rv32i_core` forwarding/ALU/branch logic and `dmem` combinational reads (GS-08 edits eliminated the `mem_ctrl` `plan_in_y * row_pitch` DSP path and `pipe_reg_id_ex/CE` `fo=192` path, leaving `WNS=-0.577 ns / TNS=-15.781 ns` for `N=4` and `WNS=-0.674 ns / TNS=-44.379 ns` for `N=8` @ 100 MHz).
 - **Power / Energy Estimates:** `0.304 W` (`N=4`) / `0.301 W` (`N=8`) are **vectorless Vivado estimates** (Medium confidence), NOT physical board measurements.
-- **Physical Board Validation Pending:** No Nexys A7-100T board was connected; board-wrapper bitstream generation and on-hardware inference remain pending.
+- **Physical Board Validation Pending:** No Nexys A7-100T board was connected; board-wrapper bitstream generation, on-hardware inference, and measured power remain pending. Note: `riscv_cnn_soc_fpga_top.sv` uses `BAUD_DIV = 868` assuming a direct 100 MHz oscillator, so a 90 MHz board build should insert an MMCM (100 → 90 MHz) and adjust `BAUD_DIV` accordingly.
 
 ## 4. Model, Dataset & Test-Subset Caveats
 - **Measured Baseline (`vectors/smoke/`):** Clean MNIST INT8 = **96.44%** (historical docs claimed `~97.6%` INT8 / `~98.2%` FP32 without reproducible scripts).

@@ -40,13 +40,16 @@
 ### Upgraded Sample #0 (`vectors/upgraded/n4/` & `n8/`, Label `7`, Pred `7`, Score `86`)
 `[-35, -26, -7, 1, -77, -25, -77, 86, -37, -8]` — **10/10 EXACT** on both `N=4` and `N=8` (max diff `0`).
 
-## 3. Multi-Sample Full-SoC Benchmarks (`scripts/run_mnist_benchmark.py --samples 10`)
+## 3. Multi-Sample Full-SoC Benchmarks & Baseline Disambiguation (`scripts/run_mnist_benchmark.py --samples 10`)
 
-| Configuration | Bit-Exact Logits | Subset Label Acc | Avg Cycles/Sample | DMA Cycles | Throughput @ Closed 90.001 MHz |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Baseline `N=4` (legacy `vectors/smoke/`) | **100 / 100 (100.0%)** | 10 / 10 (100.0%) | **55,034** *(down from 80,874)* | 785 | 1,635.4 inf/s |
-| Upgraded `N=4` (`vectors/upgraded/n4/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **55,034** | 785 | 1,635.4 inf/s |
-| Upgraded `N=8` (`vectors/upgraded/n8/`) | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **30,458** | 1,569 | 2,954.9 inf/s |
+The original `main` (`e7041b2`) firmware wrote input bytes via a CPU MMIO loop (no `soc_dma`), whereas the upgraded firmware drives autonomous 32-bit staging DMA (`STAGE_EN=1`). All four configurations are distinct:
+
+| Configuration | Firmware / Model | Bit-Exact Logits | Subset Label Acc | Avg Cycles/Sample | DMA / Ingest Cycles | Throughput @ Closed 90.001 MHz |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| Original `main` `N=4` (`e7041b2`) | CPU loop / `vectors/smoke/` | 10/10 (#0 verified live) | — | **80,874** | 27,038 (CPU loop) | 1,112.9 inf/s |
+| Upgraded `N=4` (orig. model) | `STAGE_EN=1` DMA / `vectors/smoke/` | **100 / 100 (100.0%)** | 10 / 10 (100.0%) | **55,034** (`1.47×`) | 785 | 1,635.4 inf/s |
+| Upgraded `N=4` (new model) | `STAGE_EN=1` DMA / `vectors/upgraded/n4/` | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **55,034** (`1.47×`) | 785 | 1,635.4 inf/s |
+| Upgraded `N=8` (new model) | `STAGE_EN=1` DMA / `vectors/upgraded/n8/` | **100 / 100 (100.0%)** | 9 / 10 (90.0%)* | **30,458** (`2.66×` vs orig., `1.81×` vs upgr. `N=4`) | 1,569 | 2,954.9 inf/s |
 
 *\*On the legacy 10-sample subset, sample `#18` (`label=3`) is predicted `2` (score `11` vs `9`); across the full 10,000-image MNIST test set, Upgraded INT8 scores **98.67%** vs Baseline INT8 **96.44%** (+2.23 pp).*
 
